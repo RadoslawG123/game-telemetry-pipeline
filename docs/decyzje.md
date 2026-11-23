@@ -2,7 +2,7 @@
 
 Praca inżynierska (AGH): „Projekt i implementacja potoku przetwarzania danych oraz systemu analitycznego do badania zachowań użytkowników w aplikacji interaktywnej”.
 
-Format wpisu: **Decyzja**, **Uzasadnienie**, **Rozważane alternatywy**, **Status**.
+Format wpisu: **Decyzja**, **Uzasadnienie**, **Rozważane alternatywy**, **Źródła** (gdy decyzja opiera się na literaturze lub dokumentacji), **Status**.
 Plik służy jako materiał do rozdziałów o architekturze i implementacji.
 Jedyna wersja dziennika znajduje się w repozytorium systemu: `docs/decyzje.md`.
 
@@ -101,14 +101,41 @@ Jedyna wersja dziennika znajduje się w repozytorium systemu: `docs/decyzje.md`.
 - **Rozważane alternatywy:** opisy commitów bez konwencji (odrzucone: mniej czytelna i niespójna historia).
 - **Status:** przyjęte
 
+## D13. Framework API: FastAPI + uvicorn
+
+- **Decyzja:** API zbierające zdarzenia powstaje w FastAPI i jest uruchamiane serwerem ASGI `uvicorn`.
+- **Uzasadnienie:** Wbudowana walidacja danych wejściowych na podstawie modeli Pydantic (D4). Te same modele zostaną użyte w ETL (D10). Automatyczna, interaktywna dokumentacja API (Swagger UI pod `/docs`) pozwala testować endpointy, zanim powstanie klient w grze. Wydajność nie była kryterium: przy kilkunastu testerach obciążenie jest znikome dla każdej z rozważanych opcji.
+- **Wady przyjętego rozwiązania:** Młodszy od Flaska (pierwsze wydanie w 2018 r.), mniejszy ekosystem. Wymaga osobnego serwera ASGI.
+- **Rozważane alternatywy:** Flask (odrzucony: walidacja i dokumentacja API wymagają rozszerzeń, np. Flask-Pydantic lub APIFlask; w modelu WSGI każde żądanie zajmuje jednego workera, także przy widokach asynchronicznych); Django REST Framework (odrzucony: pełny framework z ORM i panelem administracyjnym, nadmiarowy dla kilku endpointów).
+- **Źródła:** dokumentacja FastAPI (https://fastapi.tiangolo.com/features/), dokumentacja Flask (https://flask.palletsprojects.com/async-await).
+- **Status:** przyjęte
+
+## D14. Framework testów: pytest
+
+- **Decyzja:** Testy jednostkowe pisane w pytest.
+- **Uzasadnienie:** Testy jako zwykłe funkcje i zwykły `assert` z czytelnym opisem błędu. Fixtures do przygotowania kontekstu testów. Parametryzacja zamiast powielania testów dla wielu zestawów danych (przydatne przy testowaniu walidacji zdarzeń). pytest uruchamia też testy napisane w unittest.
+- **Rozważane alternatywy:** unittest (biblioteka standardowa, bez instalacji; odrzucony: testy muszą być klasami, a asercje są rozwlekłe, np. `self.assertEqual(x, y)`).
+- **Źródła:** dokumentacja pytest (https://docs.pytest.org/).
+- **Status:** przyjęte
+
+## D15. Instrukcja dla testerów: bez minimalnego czasu gry
+
+- **Decyzja:** Testerzy nie dostają prośby o minimalny czas gry (np. „zagraj co najmniej 5 minut”). Instrukcja w stylu „graj, ile chcesz”.
+- **Uzasadnienie:** Narzucony czas zakłóciłby analizę rezygnacji: wyjście po wymaganym czasie wyglądałoby w danych jak naturalna rezygnacja.
+- **Rozważane alternatywy:** minimalny czas gry (odrzucone: zniekształca punkty rezygnacji i musiałby zostać opisany jako ograniczenie badania).
+- **Status:** przyjęte
+
 ---
 
 ## Do ustalenia
 
-- [ ] FastAPI czy Flask (wstępnie FastAPI) – **następny krok**
-- [ ] Framework testów jednostkowych – razem z powyższym
-- [ ] Baza danych (kandydat: PostgreSQL)
-- [ ] Model zdarzeń telemetrii: lista zdarzeń, pola, format – wersja prowizoryczna w szkielecie, ostateczna przed `v1.0-badanie` (D9)
+- [ ] Baza danych (kandydat: PostgreSQL) – przy kroku 3 szkieletu (D9)
+- [ ] Model zdarzeń telemetrii: lista zdarzeń, pola, format – wersja prowizoryczna w szkielecie, ostateczna przed `v1.0-badanie` (D9). Do uwzględnienia:
+  - gracze grający raz i gracze wracający (nie wiadomo, jakie będą proporcje),
+  - koniec sesji – propozycja: zdarzenia wysyłane od razu, `session_end` przy normalnym wyjściu z gry, heartbeat co 10–15 s z pozycją gracza i bieżącym odcinkiem, koniec sesji wyliczany po stronie serwera po braku zdarzeń; buforowanie zdarzeń do następnej sesji (jak w Unity) mało przydatne przy graczach jednorazowych,
+  - źródła: Unity Analytics – zdarzenia standardowe (heartbeat, zdarzenie końca gry może nie dotrzeć), GameAnalytics (`session_end`), Hadiji i in. 2014 (długość sesji jako cecha przy przewidywaniu churnu)
+- [ ] Omówić z promotorem: jeśli wielu testerów zagra tylko raz, retencja wielodniowa będzie bliska zera – główny nacisk na lejek progresji w obrębie sesji
+- [ ] Notatki z rozdz. 2 i 10 książki Game Analytics (później)
 - [ ] Technologia dashboardu
 - [ ] Hosting backendu na czas zbierania danych od testerów
 - [ ] Narzędzie do bibliografii (wstępnie Mendeley)
