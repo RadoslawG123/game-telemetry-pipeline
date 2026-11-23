@@ -1,0 +1,6 @@
+# Development and test dependencies (not installed in the Docker image).
+-r requirements.txt
+
+pytest==9.2.0
+# Required by fastapi.testclient.TestClient (Starlette deprecated plain httpx).
+httpx2==2.16.2

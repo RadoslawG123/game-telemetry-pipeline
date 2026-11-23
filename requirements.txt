@@ -1,0 +1,4 @@
+# Runtime dependencies of the telemetry API (installed in the Docker image).
+# Exact versions (==) for reproducible builds, see docs/decyzje.md.
+fastapi==0.163.0
+uvicorn[standard]==0.54.0
