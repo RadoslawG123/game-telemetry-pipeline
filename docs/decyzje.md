@@ -26,7 +26,7 @@ Jedyna wersja dziennika znajduje się w repozytorium systemu: `docs/decyzje.md`.
 
 ## D2. Klient telemetrii w grze
 
-- **Decyzja:** Telemetria jako jeden odizolowany moduł w Godot (autoload, np. `Telemetry.gd`) z prostym API, np. `Telemetry.track("player_death", {...})`, i flagą włącz/wyłącz.
+- **Decyzja:** Telemetria jako jeden odizolowany moduł w Godot (autoload, np. `Telemetry.gd`) z prostym API, np. `Telemetry.track("player_died", {...})`, i flagą włącz/wyłącz.
 - **Uzasadnienie:** Minimalna ingerencja w kod gry. Gra działa normalnie bez backendu (np. offline lub dla graczy spoza badania). Gałąź można scalić do `main` wcześniej, przy wyłączonej fladze.
 - **Status:** przyjęte
 
@@ -141,14 +141,41 @@ Jedyna wersja dziennika znajduje się w repozytorium systemu: `docs/decyzje.md`.
 - **Źródła:** dokumentacja Kubernetes o sondach (https://kubernetes.io/docs/concepts/workloads/pods/probes/).
 - **Status:** przyjęte
 
+## D18. Model zdarzeń: wspólna koperta i osobny model dla każdego typu
+
+- **Decyzja:** Każde zdarzenie ma wspólną kopertę: `event_id` (UUID, do odrzucania duplikatów), `event_type`, `player_id` (UUID, D5), `session_id` (UUID), `occurred_at` (czas klienta ze strefą czasową), `game_version` (D3), `schema_version`. Czas odbioru (`received_at`) dopisuje serwer. Pola zależne od typu (np. `x`, `y` w `player_died`) opisuje osobny model Pydantic, a API wybiera model po `event_type` (unia z dyskryminatorem). Nieznane pola są odrzucane. W szkielecie jest jedno zdarzenie: `player_died`.
+- **Uzasadnienie:** Pola koperty są potrzebne w prawie każdej analizie (sesje, deduplikacja, rozróżnienie buildów), więc to nie projektowanie na zapas; podobny zestaw wspólnych pól mają GameAnalytics, Segment i Snowplow. Osobny model dla każdego typu daje ścisłą walidację treści (D4) i automatyczny opis zdarzeń w `/docs`. Dyskryminator daje jeden czytelny błąd zamiast błędów ze wszystkich modeli. Czas klienta jest uzupełniany czasem serwera, bo zegar gracza może być przestawiony. Koperta wprowadzona od razu, bo szkielet ma wyłapać problemy integracyjne (D9), a te dotyczą głównie jej pól (generowanie UUID w Godot, format czasu ze strefą).
+- **Uwaga:** Pozycje `x`, `y` w pikselach, lokalnie względem węzła `Game`, oś Y w dół. To te same liczby co w edytorze i w `gra.md`, niezależne od położenia węzła `Game` w scenie (współrzędne globalne odrzucone: przesunięte o (4652, −126) i zależne od tego położenia). Wiarygodność pozycji (granice poziomu) sprawdza ETL, a nie API.
+- **Rozważane alternatywy:** koperta + dowolny słownik `properties` (odrzucone: treść zdarzenia nie byłaby sprawdzana, sprzeczne z D4); rejestr schematów JSON z wersjonowaniem jak w Snowplow/Iglu (odrzucone: dodatkowa usługa, a jej zalety – dodawanie typów bez wdrażania kodu i wiele wersji naraz – niewykorzystane przy jednej grze, jednym autorze i modelu zamrożonym przed badaniem, por. D0); minimalna koperta rozszerzana później (odrzucone: każde nowe pole to zmiany w API, kliencie, bazie i testach).
+- **Źródła:** GameAnalytics – typy zdarzeń i wspólne pola (https://docs.gameanalytics.com/event-tracking-and-integrations/sdks-and-collection-api/api/event-types/); Segment Spec – wspólne pola (https://www.twilio.com/docs/segment/connections/spec/common); Snowplow – schematy i Iglu (https://docs.snowplow.io/docs/fundamentals/schemas/); dokumentacja Pydantic – unie z dyskryminatorem (https://docs.pydantic.dev/latest/concepts/unions/).
+- **Status:** przyjęte (prowizoryczne do `v1.0-badanie`, D9)
+
+## D19. Nazwy zdarzeń: obiekt + czynność w czasie przeszłym, snake_case
+
+- **Decyzja:** Nazwy zdarzeń w formacie `obiekt_czynność` w czasie przeszłym, np. `player_died`, `checkpoint_reached`, `coin_picked`.
+- **Uzasadnienie:** Zdarzenia jednego obiektu sortują się obok siebie (np. `coin_lost`, `coin_picked`, `coin_secured`). Czas przeszły, bo zdarzenie opisuje fakt, który już zaszedł. snake_case to naturalny zapis w GDScript, Pythonie i SQL.
+- **Rozważane alternatywy:** czas teraźniejszy, kolejność czynność + obiekt, rzeczowniki (`player_death`), camelCase (jak w Unity Analytics), kropki (`player.died`) – poprawne, ale bez przewagi; hierarchia z dwukropkami jak w GameAnalytics (`death:spikes:CP3`) (odrzucone: dane w nazwie zamiast w sprawdzanych polach).
+- **Źródła:** Segment – dobre praktyki planu śledzenia (https://www.twilio.com/docs/segment/protocols/tracking-plan/best-practices); Avo – konwencje nazewnictwa (https://avo.app/docs/data-design/naming-conventions); GameAnalytics – zdarzenia typu design (https://docs.gameanalytics.com/event-types/design-events/).
+- **Status:** przyjęte
+
+## D20. Wysyłanie zdarzeń: jedno zdarzenie na żądanie
+
+- **Decyzja:** Gra wysyła każde zdarzenie od razu, osobnym żądaniem `POST /events`. API odpowiada `202 Accepted` (przyjęte do przetworzenia) albo `422` z listą błędów walidacji.
+- **Uzasadnienie:** Najprostsze po obu stronach i bez problemu częściowo błędnej paczki. Przy nagłym zamknięciu gry ginie najwyżej zdarzenie w drodze, a ostatnie zdarzenia przed wyjściem są kluczowe dla analizy rage quit. Obciążenie (ok. 5–10 żądań na minutę na gracza) jest znikome.
+- **Uwaga:** Węzeł `HTTPRequest` w Godot obsługuje jedno żądanie naraz, więc klient i tak potrzebuje małej kolejki. Endpoint na paczki można później dodać obok obecnego bez jego zmiany.
+- **Rozważane alternatywy:** wysyłanie paczkami co kilka–kilkadziesiąt sekund, jak w SDK Unity (co 60 s) i GameAnalytics (co 8 s) (odrzucone na razie: przy nagłym wyjściu ginie cała niewysłana paczka; zalety – mniej żądań, oszczędność baterii i transferu – liczą się przy milionach graczy na urządzeniach mobilnych).
+- **Źródła:** Unity Analytics – zachowanie SDK (https://docs.unity.com/en-us/analytics/sdks-and-apis/sdk-behaviour); GameAnalytics – funkcje SDK (https://docs.gameanalytics.com/event-tracking-and-integrations/sdks-and-collection-api/game-engine-sdks/construct/sdk-features); dokumentacja Godot – HTTPRequest (https://docs.godotengine.org/en/stable/classes/class_httprequest.html).
+- **Status:** przyjęte (do ponownej oceny przy pisaniu `Telemetry.gd`)
+
 ---
 
 ## Do ustalenia
 
 - [ ] Baza danych (kandydat: PostgreSQL) – przy kroku 3 szkieletu (D9)
-- [ ] Model zdarzeń telemetrii: lista zdarzeń, pola, format – wersja prowizoryczna w szkielecie, ostateczna przed `v1.0-badanie` (D9). Do uwzględnienia:
+- [ ] Model zdarzeń telemetrii: lista zdarzeń, pola, format – wersja prowizoryczna w szkielecie (koperta i `player_died`, D18), ostateczna przed `v1.0-badanie` (D9). Do uwzględnienia:
   - gracze grający raz i gracze wracający (nie wiadomo, jakie będą proporcje),
   - koniec sesji – propozycja: zdarzenia wysyłane od razu, `session_end` przy normalnym wyjściu z gry, heartbeat co 10–15 s z pozycją gracza i bieżącym odcinkiem, koniec sesji wyliczany po stronie serwera po braku zdarzeń; buforowanie zdarzeń do następnej sesji (jak w Unity) mało przydatne przy graczach jednorazowych,
+  - postęp jako próby przejścia odcinka (`segment_started` / `segment_completed` / `segment_failed`, wzorzec zdarzeń postępu z GameAnalytics) zamiast osobnych `checkpoint_reached` i `player_died` – do porównania,
   - źródła: Unity Analytics – zdarzenia standardowe (heartbeat, zdarzenie końca gry może nie dotrzeć), GameAnalytics (`session_end`), Hadiji i in. 2014 (długość sesji jako cecha przy przewidywaniu churnu)
 - [ ] Omówić z promotorem: jeśli wielu testerów zagra tylko raz, retencja wielodniowa będzie bliska zera – główny nacisk na lejek progresji w obrębie sesji
 - [ ] Notatki z rozdz. 2 i 10 książki Game Analytics (później)
@@ -158,3 +185,4 @@ Jedyna wersja dziennika znajduje się w repozytorium systemu: `docs/decyzje.md`.
 - [ ] Zamrożenie wszystkich zależności, także pośrednich (lock file), przed `v1.0-badanie` (D11). Generowane pod Linuksa (obraz Dockera), bo zestaw pakietów różni się między Windows a Linuksem (np. `uvloop`, `colorama`).
 - [ ] Endpoint gotowości (readiness) sprawdzający bazę – przy kroku 3 szkieletu (D17)
 - [ ] Sposób oznaczania kodu tworzonego z AI w repozytorium (Komunikat 3/2026, pkt 6) – na razie prywatny dziennik poza repo; do omówienia z promotorem
+- [ ] Klient w Godot (`Telemetry.gd`): generator UUID v4 (Godot nie ma wbudowanego), czas w UTC z oznaczeniem strefy (`Z`), pozycja przez `get_tree().current_scene.to_local(...)`, kolejka żądań (D18–D20)
