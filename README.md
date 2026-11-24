@@ -18,8 +18,37 @@ A web dashboard presents death heatmaps, drop-off points and the progression fun
 telemetry_pipeline/   # Python package: API (ETL later)
 tests/                # unit tests
 docs/                 # design decisions log
+requirements.txt      # runtime dependencies
+requirements-dev.txt  # development and test dependencies
 ```
 
 ## Getting started
 
-_To be added._
+Requirements: Python 3.14.
+
+Create a virtual environment and install the dependencies:
+
+```bash
+# Windows: py -V:3.14 -m venv .venv
+python3.14 -m venv .venv
+
+# Windows (PowerShell): .venv\Scripts\Activate.ps1
+source .venv/bin/activate
+
+pip install -r requirements-dev.txt
+```
+
+Run the tests:
+
+```bash
+pytest
+```
+
+Run the API locally:
+
+```bash
+uvicorn telemetry_pipeline.api:app --reload
+```
+
+- Health check: http://127.0.0.1:8000/health
+- Interactive API docs (Swagger UI): http://127.0.0.1:8000/docs
