@@ -7,29 +7,12 @@ from pydantic import TypeAdapter, ValidationError
 
 from telemetry_pipeline.events import Event, PlayerDied
 
-# Validates input the same way the API will: the model is chosen by event_type.
+# Validates input the same way the API does: the model is chosen by event_type.
 event_adapter = TypeAdapter(Event)
 
 
-def make_player_died(**overrides: Any) -> dict[str, Any]:
-    """Return a valid synthetic player_died payload; overrides replace or add fields."""
-    payload = {
-        "event_id": "1b4e28ba-2fa1-4d3b-a3f5-ef19b5a7633b",
-        "player_id": "6f1c2a9e-8d4b-4c1e-9b7a-2e5d3f4a1c00",
-        "session_id": "c0a8012e-7f3b-4e2a-8c1d-9a0b1c2d3e4f",
-        "occurred_at": "2026-11-24T17:40:00Z",
-        "game_version": "0.1.0",
-        "schema_version": 1,
-        "event_type": "player_died",
-        "x": 1750.0,
-        "y": -700.0,
-    }
-    payload.update(overrides)
-    return payload
-
-
-def test_valid_player_died_is_accepted() -> None:
-    event = event_adapter.validate_python(make_player_died())
+def test_valid_player_died_is_accepted(player_died_payload: dict[str, Any]) -> None:
+    event = event_adapter.validate_python(player_died_payload)
 
     assert isinstance(event, PlayerDied)
     assert event.x == 1750.0
@@ -50,12 +33,11 @@ def test_valid_player_died_is_accepted() -> None:
         "y",
     ],
 )
-def test_missing_field_is_rejected(field: str) -> None:
-    payload = make_player_died()
-    del payload[field]
+def test_missing_field_is_rejected(player_died_payload: dict[str, Any], field: str) -> None:
+    del player_died_payload[field]
 
     with pytest.raises(ValidationError):
-        event_adapter.validate_python(payload)
+        event_adapter.validate_python(player_died_payload)
 
 
 @pytest.mark.parametrize(
@@ -70,6 +52,8 @@ def test_missing_field_is_rejected(field: str) -> None:
         pytest.param({"cheat_mode": True}, id="unknown_field"),
     ],
 )
-def test_invalid_value_is_rejected(overrides: dict[str, Any]) -> None:
+def test_invalid_value_is_rejected(
+    player_died_payload: dict[str, Any], overrides: dict[str, Any]
+) -> None:
     with pytest.raises(ValidationError):
-        event_adapter.validate_python(make_player_died(**overrides))
+        event_adapter.validate_python(player_died_payload | overrides)
