@@ -89,9 +89,10 @@ Jedyna wersja dziennika znajduje się w repozytorium systemu: `docs/decyzje.md`.
 
 ## D11. Zarządzanie zależnościami Pythona
 
-- **Decyzja:** `requirements.txt` + środowisko wirtualne (venv).
-- **Uzasadnienie:** Najprostsze rozwiązanie, bez dodatkowych narzędzi, standard w obrazach Dockera.
-- **Rozważane alternatywy:** `pyproject.toml` (nowocześniejszy standard, zależności i konfiguracja narzędzi w jednym pliku) – odłożone; migracja jest możliwa później bez większych zmian.
+- **Decyzja:** `requirements.txt` (działanie API, trafia do obrazu Dockera) i `requirements-dev.txt` (narzędzia testowe) + środowisko wirtualne (venv). Bezpośrednie zależności przypięte do dokładnych wersji (`==`).
+- **Uzasadnienie:** Najprostsze rozwiązanie, bez dodatkowych narzędzi, standard w obrazach Dockera. Dokładne wersje dają te same pakiety na obu komputerach, w Dockerze i podczas badania; pakiety w wersjach 0.x potrafią wprowadzać niezgodne zmiany nawet w wydaniach poprawkowych.
+- **Rozważane alternatywy:** `pyproject.toml` (nowocześniejszy standard, zależności i konfiguracja narzędzi w jednym pliku) – odłożone; migracja jest możliwa później bez większych zmian. Zakresy wersji `>=` lub `~=` (odrzucone: instalacje w różnym czasie dają różne wersje).
+- **Źródła:** informacje o wydaniach FastAPI (https://fastapi.tiangolo.com/release-notes/).
 - **Status:** przyjęte (do ponownej oceny przy rozroście projektu)
 
 ## D12. Konwencja commitów
@@ -114,8 +115,9 @@ Jedyna wersja dziennika znajduje się w repozytorium systemu: `docs/decyzje.md`.
 
 - **Decyzja:** Testy jednostkowe pisane w pytest.
 - **Uzasadnienie:** Testy jako zwykłe funkcje i zwykły `assert` z czytelnym opisem błędu. Fixtures do przygotowania kontekstu testów. Parametryzacja zamiast powielania testów dla wielu zestawów danych (przydatne przy testowaniu walidacji zdarzeń). pytest uruchamia też testy napisane w unittest.
+- **Uwaga:** `TestClient` z FastAPI wymaga biblioteki `httpx2`; zwykłe `httpx` jest w Starlette 1.x przestarzałe.
 - **Rozważane alternatywy:** unittest (biblioteka standardowa, bez instalacji; odrzucony: testy muszą być klasami, a asercje są rozwlekłe, np. `self.assertEqual(x, y)`).
-- **Źródła:** dokumentacja pytest (https://docs.pytest.org/).
+- **Źródła:** dokumentacja pytest (https://docs.pytest.org/), dokumentacja Starlette – Test Client (https://starlette.dev/testclient/).
 - **Status:** przyjęte
 
 ## D15. Instrukcja dla testerów: bez minimalnego czasu gry
@@ -123,6 +125,20 @@ Jedyna wersja dziennika znajduje się w repozytorium systemu: `docs/decyzje.md`.
 - **Decyzja:** Testerzy nie dostają prośby o minimalny czas gry (np. „zagraj co najmniej 5 minut”). Instrukcja w stylu „graj, ile chcesz”.
 - **Uzasadnienie:** Narzucony czas zakłóciłby analizę rezygnacji: wyjście po wymaganym czasie wyglądałoby w danych jak naturalna rezygnacja.
 - **Rozważane alternatywy:** minimalny czas gry (odrzucone: zniekształca punkty rezygnacji i musiałby zostać opisany jako ograniczenie badania).
+- **Status:** przyjęte
+
+## D16. Wersja Pythona: 3.14
+
+- **Decyzja:** Python 3.14 na obu komputerach i w obrazie Dockera.
+- **Uzasadnienie:** 3.10 nie ma już wsparcia, a FastAPI wymaga co najmniej 3.11. Wersja 3.14 dostaje poprawki błędów i ma wsparcie do 2030 r. Najnowsza 3.15 (październik 2026) niesie ryzyko braku gotowych paczek dla przyszłych zależności.
+- **Źródła:** status wersji Pythona (https://devguide.python.org/versions/).
+- **Status:** przyjęte
+
+## D17. Endpoint `/health` sprawdza tylko, czy API działa
+
+- **Decyzja:** `GET /health` zwraca `{"status": "ok"}` bez sprawdzania bazy. Posłuży do `healthcheck` w docker compose.
+- **Uzasadnienie:** Sprawdzenie żywotności (liveness) ma wykryć zawieszony proces. Gdyby obejmowało bazę, jej awaria restartowałaby API, co niczego nie naprawia. Sprawdzenie gotowości (readiness) z bazą do rozważenia w kroku 3.
+- **Źródła:** dokumentacja Kubernetes o sondach (https://kubernetes.io/docs/concepts/workloads/pods/probes/).
 - **Status:** przyjęte
 
 ---
@@ -139,3 +155,6 @@ Jedyna wersja dziennika znajduje się w repozytorium systemu: `docs/decyzje.md`.
 - [ ] Technologia dashboardu
 - [ ] Hosting backendu na czas zbierania danych od testerów
 - [ ] Narzędzie do bibliografii (wstępnie Mendeley)
+- [ ] Zamrożenie wszystkich zależności, także pośrednich (lock file), przed `v1.0-badanie` (D11). Generowane pod Linuksa (obraz Dockera), bo zestaw pakietów różni się między Windows a Linuksem (np. `uvloop`, `colorama`).
+- [ ] Endpoint gotowości (readiness) sprawdzający bazę – przy kroku 3 szkieletu (D17)
+- [ ] Sposób oznaczania kodu tworzonego z AI w repozytorium (Komunikat 3/2026, pkt 6) – na razie prywatny dziennik poza repo; do omówienia z promotorem
