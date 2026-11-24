@@ -2,3 +2,5 @@
 # Exact versions (==) for reproducible builds, see docs/decyzje.md.
 fastapi==0.163.0
 uvicorn[standard]==0.54.0
+# Imported directly by the event models (also required by FastAPI).
+pydantic==2.14.4
