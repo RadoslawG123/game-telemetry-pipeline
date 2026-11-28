@@ -167,11 +167,20 @@ Jedyna wersja dziennika znajduje się w repozytorium systemu: `docs/decyzje.md`.
 - **Źródła:** Unity Analytics – zachowanie SDK (https://docs.unity.com/en-us/analytics/sdks-and-apis/sdk-behaviour); GameAnalytics – funkcje SDK (https://docs.gameanalytics.com/event-tracking-and-integrations/sdks-and-collection-api/game-engine-sdks/construct/sdk-features); dokumentacja Godot – HTTPRequest (https://docs.godotengine.org/en/stable/classes/class_httprequest.html).
 - **Status:** przyjęte (do ponownej oceny przy pisaniu `Telemetry.gd`)
 
+## D21. Baza danych: PostgreSQL
+
+- **Decyzja:** Zdarzenia i wyniki ETL są przechowywane w PostgreSQL, uruchamianym w Dockerze (lokalnie i na serwerze).
+- **Uzasadnienie:** Z bazy korzysta jednocześnie kilka procesów (API, ETL, dashboard), każdy w osobnym kontenerze (D10), więc baza musi być dostępna przez sieć. Pełny SQL z funkcjami okna przyda się do sesji i lejka, typ `JSONB` do przechowywania surowych zdarzeń, a rozszerzenia (np. PostGIS do analizy przestrzennej) można dodać bez zmiany bazy. Obsługuje zapis pojedynczych zdarzeń (D20). Skala badania (rząd dziesiątek tysięcy zdarzeń) nie była kryterium.
+- **Wady przyjętego rozwiązania:** Osobny serwer do uruchomienia i utrzymania, więcej konfiguracji niż przy SQLite. Baza wierszowa, więc przy bardzo dużych ilościach danych analizy są wolniejsze niż w bazach kolumnowych.
+- **Rozważane alternatywy:** SQLite (odrzucone: baza w pliku, jeden zapisujący proces naraz, nieprzeznaczona do dostępu przez sieć z wielu kontenerów); MongoDB (odrzucone: elastyczny schemat niepotrzebny przy walidacji Pydantic (D18), lejek i sesje prostsze w SQL); ClickHouse (odrzucone: zalety ujawniają się przy ogromnych ilościach danych, a zalecany zapis paczkami kłóci się z D20); DuckDB (odrzucone jako baza dla API: plik i jeden proces zapisujący; możliwe użycie w analizach lub dashboardzie).
+- **Źródła:** SQLite – Appropriate Uses For SQLite (https://www.sqlite.org/whentouse.html); SQLite – SQLite over a network (https://sqlite.org/useovernet.html); ClickHouse – wybór strategii zapisu (https://clickhouse.com/docs/best-practices/selecting-an-insert-strategy); Kleppmann M., Riccomini C.: Designing Data-Intensive Applications, wyd. 2 – rozdział o przechowywaniu danych, OLTP a OLAP (numer rozdziału do sprawdzenia).
+- **Status:** przyjęte (wersja PostgreSQL do ustalenia w kroku 3b)
+
 ---
 
 ## Do ustalenia
 
-- [ ] Baza danych (kandydat: PostgreSQL) – przy kroku 3 szkieletu (D9)
+- [x] Baza danych – PostgreSQL (D21)
 - [ ] Model zdarzeń telemetrii: lista zdarzeń, pola, format – wersja prowizoryczna w szkielecie (koperta i `player_died`, D18), ostateczna przed `v1.0-badanie` (D9). Do uwzględnienia:
   - gracze grający raz i gracze wracający (nie wiadomo, jakie będą proporcje),
   - koniec sesji – propozycja: zdarzenia wysyłane od razu, `session_end` przy normalnym wyjściu z gry, heartbeat co 10–15 s z pozycją gracza i bieżącym odcinkiem, koniec sesji wyliczany po stronie serwera po braku zdarzeń; buforowanie zdarzeń do następnej sesji (jak w Unity) mało przydatne przy graczach jednorazowych,
@@ -180,7 +189,7 @@ Jedyna wersja dziennika znajduje się w repozytorium systemu: `docs/decyzje.md`.
 - [ ] Omówić z promotorem: jeśli wielu testerów zagra tylko raz, retencja wielodniowa będzie bliska zera – główny nacisk na lejek progresji w obrębie sesji
 - [ ] Notatki z rozdz. 2 i 10 książki Game Analytics (później)
 - [ ] Technologia dashboardu
-- [ ] Hosting backendu na czas zbierania danych od testerów
+- [ ] Hosting backendu na czas zbierania danych od testerów – kandydat: maszyna wirtualna w CloudFerro z docker compose (dane w UE, posiadane kredyty; sprawdzić ich ważność)
 - [ ] Narzędzie do bibliografii (wstępnie Mendeley)
 - [ ] Zamrożenie wszystkich zależności, także pośrednich (lock file), przed `v1.0-badanie` (D11). Generowane pod Linuksa (obraz Dockera), bo zestaw pakietów różni się między Windows a Linuksem (np. `uvloop`, `colorama`).
 - [ ] Endpoint gotowości (readiness) sprawdzający bazę – przy kroku 3 szkieletu (D17)
