@@ -1,0 +1,37 @@
+# Local stack of the telemetry system. For now only the PostgreSQL database;
+# the API will be added in a later step.
+# Configuration is read from .env (copy .env.example to .env), see docs/decyzje.md.
+
+# Fixed project name: container and volume names do not depend on the folder name.
+name: game-telemetry-pipeline
+
+services:
+  db:
+    # Exact PostgreSQL version and base system (Debian 13 "trixie").
+    image: postgres:18.7-trixie
+    environment:
+      # Used only on the FIRST start with an empty volume (creates the user and the database).
+      # ":?" stops docker compose with an error when the variable is missing or empty.
+      POSTGRES_USER: "${POSTGRES_USER:?Set POSTGRES_USER in .env (see .env.example)}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env (see .env.example)}"
+      POSTGRES_DB: "${POSTGRES_DB:?Set POSTGRES_DB in .env (see .env.example)}"
+    ports:
+      # Published on localhost only: the database must not be reachable from other machines.
+      - "127.0.0.1:5432:5432"
+    volumes:
+      # PostgreSQL 18+ images keep data in /var/lib/postgresql/18/docker,
+      # so the volume is mounted at /var/lib/postgresql (not at .../data).
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      # "healthy" = the server accepts TCP connections. "-h localhost" forces TCP:
+      # the temporary server used during the first initialisation listens only on
+      # a Unix socket, so it is not reported as ready too early.
+      test: ["CMD", "pg_isready", "-h", "localhost", "-U", "${POSTGRES_USER}", "-d", "${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  # Named volume managed by Docker; data survives "docker compose down",
+  # but is deleted by "docker compose down -v".
+  pgdata:

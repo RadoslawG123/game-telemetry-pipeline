@@ -18,13 +18,15 @@ A web dashboard presents death heatmaps, drop-off points and the progression fun
 telemetry_pipeline/   # Python package: API (ETL later)
 tests/                # unit tests
 docs/                 # design decisions log
+compose.yaml          # Docker Compose stack (PostgreSQL)
+.env.example          # configuration template, copy to .env
 requirements.txt      # runtime dependencies
 requirements-dev.txt  # development and test dependencies
 ```
 
 ## Getting started
 
-Requirements: Python 3.14.
+Requirements: Python 3.14, Docker with Docker Compose (on Windows: Docker Desktop).
 
 Create a virtual environment and install the dependencies:
 
@@ -36,6 +38,39 @@ python3.14 -m venv .venv
 source .venv/bin/activate
 
 pip install -r requirements-dev.txt
+```
+
+Start the database (PostgreSQL in Docker). First create the local configuration
+and set `POSTGRES_PASSWORD` in `.env` to a long random value:
+
+```bash
+# Windows (PowerShell): Copy-Item .env.example .env
+cp .env.example .env
+
+# Generate a password:
+python -c "import secrets; print(secrets.token_urlsafe(32))"
+```
+
+Then start the database and check that it is `healthy`:
+
+```bash
+docker compose up -d
+docker compose ps
+```
+
+The database port is published on `127.0.0.1:5432` only, so it is not reachable
+from other machines. Open an SQL shell inside the container
+(user and database names as in `.env`):
+
+```bash
+docker compose exec db psql -U telemetry_admin -d telemetry
+```
+
+Stop the database:
+
+```bash
+docker compose down      # keeps the data (volume pgdata)
+docker compose down -v   # also DELETES all data in the volume
 ```
 
 Run the tests:
