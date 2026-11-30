@@ -19,6 +19,8 @@ telemetry_pipeline/   # Python package: API (ETL later)
 tests/                # unit tests
 docs/                 # design decisions log
 compose.yaml          # Docker Compose stack (PostgreSQL)
+alembic.ini           # database migrations configuration (Alembic)
+migrations/           # database migrations
 .env.example          # configuration template, copy to .env
 requirements.txt      # runtime dependencies
 requirements-dev.txt  # development and test dependencies
@@ -56,6 +58,14 @@ Then start the database and check that it is `healthy`:
 ```bash
 docker compose up -d
 docker compose ps
+```
+
+Apply the database migrations (creates or updates the tables). Run it after
+starting the database and after pulling new migrations:
+
+```bash
+alembic upgrade head
+alembic current         # shows the migration the database is at
 ```
 
 The database port is published on `127.0.0.1:5432` only, so it is not reachable

@@ -10,3 +10,5 @@ pydantic-settings==2.16.3
 # [binary] bundles the PostgreSQL client library, so nothing else has to be installed.
 sqlalchemy==2.0.57
 psycopg[binary]==3.3.8
+# Database schema migrations (also run on the server, so it is a runtime dependency).
+alembic==1.20.1
