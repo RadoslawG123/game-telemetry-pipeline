@@ -4,3 +4,9 @@ fastapi==0.163.0
 uvicorn[standard]==0.54.0
 # Imported directly by the event models (also required by FastAPI).
 pydantic==2.14.4
+# Settings read from environment variables and the .env file.
+pydantic-settings==2.16.3
+# Database access: SQLAlchemy Core (no ORM) with the psycopg 3 driver.
+# [binary] bundles the PostgreSQL client library, so nothing else has to be installed.
+sqlalchemy==2.0.57
+psycopg[binary]==3.3.8

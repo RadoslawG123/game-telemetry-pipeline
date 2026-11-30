@@ -86,4 +86,6 @@ uvicorn telemetry_pipeline.api:app --reload
 ```
 
 - Health check: http://127.0.0.1:8000/health
+- Readiness check (the API can reach the database, needs `.env` and a running database):
+  http://127.0.0.1:8000/ready
 - Interactive API docs (Swagger UI): http://127.0.0.1:8000/docs
