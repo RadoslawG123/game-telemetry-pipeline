@@ -194,6 +194,31 @@ Jedyna wersja dziennika znajduje się w repozytorium systemu: `docs/decyzje.md`.
 - **Źródła:** Docker – publikowanie portów (https://docs.docker.com/engine/network/port-publishing/); Docker – filtrowanie pakietów i zapory (https://docs.docker.com/engine/network/packet-filtering-firewalls/); CVE-2025-54388 (https://nvd.nist.gov/vuln/detail/CVE-2025-54388); Docker Hub – oficjalny obraz postgres, `POSTGRES_HOST_AUTH_METHOD` (https://hub.docker.com/_/postgres); Wiz – kampania przeciwko publicznie dostępnym bazom PostgreSQL (https://www.wiz.io/blog/postgresql-cryptomining); Rozporządzenie (UE) 2016/679 (RODO), art. 32.
 - **Status:** przyjęte (szczegóły serwera przed `v1.0-badanie`)
 
+## D24. Dostęp do bazy z Pythona: psycopg 3 i SQL w SQLAlchemy Core, bez ORM
+
+- **Decyzja:** API (a później ETL) łączy się z PostgreSQL sterownikiem psycopg 3 przez SQLAlchemy Core: SQLAlchemy zarządza pulą połączeń i transakcjami, a zapytania są pisane w SQL (`text()`) z parametrami (`:nazwa`). Bez ORM (bez klas tabel i `Session`). Ustawienia połączenia czyta `pydantic-settings` z tych samych zmiennych `POSTGRES_*` co docker compose, więc hasło jest w jednym miejscu (`.env`), a typ `SecretStr` ukrywa je przy wypisywaniu i w logach. Endpoint `GET /ready` sprawdza połączenie z bazą (`SELECT 1`) i zwraca 503, gdy baza jest niedostępna (D17).
+- **Uzasadnienie:** API tylko dopisuje zdarzenia, a ETL i dashboard to zapytania analityczne (agregacje, funkcje okna, D21), naturalnie pisane w SQL. Zalety ORM (relacje między obiektami, śledzenie zmian obiektów) nie są tu potrzebne, a klasy tabel byłyby drugim opisem danych obok modeli Pydantic (D18). SQL widoczny w kodzie łatwo pokazać i ocenić w pracy. Parametry zapytań przekazywane osobno od treści SQL chronią przed SQL injection (D4). SQLAlchemy zamiast samego sterownika, bo daje gotową pulę połączeń, jest wymagany przez Alembic (D25), a pandas oficjalnie obsługuje połączenia SQLAlchemy (przy innych sterownikach zgłasza ostrzeżenie). psycopg 3 to standardowy sterownik PostgreSQL dla Pythona; obsługuje Pythona 3.14 oraz tryb synchroniczny i asynchroniczny.
+- **Uwaga:** Domyślny host to `127.0.0.1`, a nie `localhost`: na Windowsie `localhost` jest najpierw próbowany jako IPv6 (`::1`), gdzie baza nie nasłuchuje (D23), co wydłużało każde nowe połączenie o ok. 2 s. Nawiązanie połączenia ma limit 5 s (`connect_timeout`), więc przy niedostępnej bazie żądania nie wiszą. SQLAlchemy z dojrzałej linii 2.0 (linia 2.1 wydana we wrześniu 2026; zasada jak w D16). Pula połączeń powstaje przy pierwszym użyciu, więc testy niekorzystające z bazy nie wymagają jej konfiguracji.
+- **Rozważane alternatywy:** ORM – SQLAlchemy ORM lub SQLModel z tutoriala FastAPI (odrzucone: jw.); SQL bezpośrednio przez psycopg (odrzucone: pulę połączeń, migracje i współpracę z pandas trzeba by rozwiązywać osobno); asyncpg (odrzucone: tylko tryb asynchroniczny, a wydajność nie jest kryterium, D13); psycopg2 (odrzucone: poprzednia generacja sterownika).
+- **Źródła:** psycopg – wydanie 3.3 (https://www.psycopg.org/articles/2025/12/01/psycopg-33-released); FastAPI – SQL (Relational) Databases (https://fastapi.tiangolo.com/tutorial/sql-databases/); pandas – read_sql (https://pandas.pydata.org/docs/reference/api/pandas.read_sql.html); SQLAlchemy – Working with Engines and Connections (https://docs.sqlalchemy.org/en/20/core/connections.html); dokumentacja pydantic-settings (https://docs.pydantic.dev/latest/concepts/pydantic_settings/).
+- **Status:** przyjęte
+
+## D25. Migracje schematu bazy: Alembic, migracje pisane w SQL
+
+- **Decyzja:** Każda zmiana schematu bazy to plik migracji Alembic w `migrations/versions/` z funkcjami `upgrade()` i `downgrade()` zawierającymi SQL (`op.execute`). Bez automatycznego generowania migracji (brak modeli ORM, D24). Adres bazy w `migrations/env.py` pochodzi z tych samych ustawień co API (`.env`), więc `alembic.ini` (w repo) nie zawiera hasła. Nazwy plików migracji zaczynają się od daty.
+- **Uzasadnienie:** Schemat będzie się zmieniał (ostateczny model zdarzeń przed `v1.0-badanie`, D9; tabele ETL), a na serwerze będą wtedy dane testerów, których nie można stracić ani zebrać ponownie. Alembic zapisuje w każdej bazie (tabela `alembic_version`), do której migracji doszła, i wykonuje tylko brakujące, więc laptop, baza testowa i serwer dochodzą do tego samego schematu. W PostgreSQL migracje wykonują się w transakcji, więc nieudana migracja nie zostawia bazy w połowie zmienionej. Historia zmian schematu jest w repozytorium, a testy mogą budować bazę z tych samych migracji co serwer.
+- **Rozważane alternatywy:** własne pliki `.sql` i skrypt do ich uruchamiania (odrzucone: własny kod do utrzymania i testowania, odtwarzający gotowe narzędzie); `CREATE TABLE IF NOT EXISTS` przy starcie API (odrzucone: nie obsługuje zmian istniejących tabel z danymi); automatyczne generowanie migracji z modeli (odrzucone razem z ORM, D24).
+- **Źródła:** dokumentacja Alembic – tutorial (https://alembic.sqlalchemy.org/en/latest/tutorial.html).
+- **Status:** przyjęte
+
+## D26. Endpointy korzystające z bazy jako zwykłe funkcje (`def`)
+
+- **Decyzja:** Endpointy, które korzystają z bazy, są deklarowane jako `def`, a nie `async def`, a sterownik działa w trybie synchronicznym. Tak działa `GET /ready`; `POST /events` zostanie zmieniony z `async def` na `def` w kroku 3e (zapis do bazy). Endpointy, które na nic nie czekają (`/health`), mogą zostać `async def`.
+- **Uzasadnienie:** FastAPI uruchamia funkcje `def` w puli wątków (domyślnie 40), więc oczekiwanie na bazę nie blokuje innych żądań. Przy ok. 5–10 żądaniach na minutę na gracza (D20) nawet kilkudziesięciu jednoczesnych graczy to kilka żądań na sekundę, czyli znikome obciążenie. Kod i testy są prostsze. Wywołanie synchronicznego sterownika wewnątrz `async def` zablokowałoby cały serwer; przy `def` tego błędu nie da się popełnić przypadkiem.
+- **Rozważane alternatywy:** endpointy `async def` z asynchronicznym sterownikiem (odrzucone: zalety ujawniają się przy tysiącach jednoczesnych połączeń, a kosztem jest bardziej złożony kod i testy; przejście jest możliwe później bez zmiany bibliotek, bo psycopg 3 i SQLAlchemy obsługują tryb asynchroniczny).
+- **Źródła:** FastAPI – Concurrency and async / await (https://fastapi.tiangolo.com/async/); Starlette – Thread Pool (https://www.starlette.dev/threadpool).
+- **Status:** przyjęte
+
 ---
 
 ## Do ustalenia
@@ -213,6 +238,6 @@ Jedyna wersja dziennika znajduje się w repozytorium systemu: `docs/decyzje.md`.
 - [ ] Administrator danych w badaniu (ja czy AGH) i klauzula informacyjna dla testerów – z promotorem, ewentualnie z Inspektorem Ochrony Danych AGH (D5)
 - [ ] Narzędzie do bibliografii (wstępnie Mendeley)
 - [ ] Zamrożenie wszystkich zależności, także pośrednich (lock file), przed `v1.0-badanie` (D11). Generowane pod Linuksa (obraz Dockera), bo zestaw pakietów różni się między Windows a Linuksem (np. `uvloop`, `colorama`).
-- [ ] Endpoint gotowości (readiness) sprawdzający bazę – przy kroku 3 szkieletu (D17)
+- [x] Endpoint gotowości (readiness) sprawdzający bazę – `GET /ready` (D17, D24)
 - [ ] Sposób oznaczania kodu tworzonego z AI w repozytorium (Komunikat 3/2026, pkt 6) – na razie prywatny dziennik poza repo; do omówienia z promotorem
 - [ ] Klient w Godot (`Telemetry.gd`): generator UUID v4 (Godot nie ma wbudowanego), czas w UTC z oznaczeniem strefy (`Z`), pozycja przez `get_tree().current_scene.to_local(...)`, kolejka żądań (D18–D20)
