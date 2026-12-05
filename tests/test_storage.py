@@ -1,7 +1,7 @@
 """Tests for turning events into raw_events rows (storage.py).
 
-The SQL itself runs against a real PostgreSQL only in the tests of skeleton step
-3e-2. Here a fake connection records what would be sent to the database.
+These tests need no database. Inserting rows into the real database is tested
+through the API in test_api_events.py.
 """
 
 import json
@@ -9,33 +9,13 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
-import pytest
 from pydantic import TypeAdapter
 
 from telemetry_pipeline.events import Event, EventBase
-from telemetry_pipeline.storage import ENVELOPE_COLUMNS, event_to_row, insert_event
+from telemetry_pipeline.storage import ENVELOPE_COLUMNS, event_to_row
 
 # Validates input the same way the API does: the model is chosen by event_type.
 event_adapter = TypeAdapter(Event)
-
-
-class FakeResult:
-    """Result of a statement: only the number of affected rows is needed."""
-
-    def __init__(self, rowcount: int) -> None:
-        self.rowcount = rowcount
-
-
-class RecordingConnection:
-    """Connection that records the parameters of each statement instead of running it."""
-
-    def __init__(self, rowcount: int) -> None:
-        self.rowcount = rowcount
-        self.executed_parameters: list[dict[str, Any]] = []
-
-    def execute(self, statement: object, parameters: dict[str, Any]) -> FakeResult:
-        self.executed_parameters.append(parameters)
-        return FakeResult(self.rowcount)
 
 
 def test_envelope_columns_match_event_base() -> None:
@@ -60,28 +40,3 @@ def test_event_to_row_splits_envelope_and_payload(player_died_payload: dict[str,
         "occurred_at": datetime(2026, 11, 24, 17, 40, tzinfo=UTC),
         "game_version": "0.1.0",
     }
-
-
-def test_insert_event_sends_the_row_as_parameters(player_died_payload: dict[str, Any]) -> None:
-    event = event_adapter.validate_python(player_died_payload)
-    connection = RecordingConnection(rowcount=1)
-
-    insert_event(connection, event)
-
-    assert connection.executed_parameters == [event_to_row(event)]
-
-
-@pytest.mark.parametrize(
-    ("rowcount", "expected"),
-    [
-        pytest.param(1, True, id="new_event"),
-        pytest.param(0, False, id="duplicate"),
-    ],
-)
-def test_insert_event_reports_whether_the_row_was_inserted(
-    player_died_payload: dict[str, Any], rowcount: int, expected: bool
-) -> None:
-    event = event_adapter.validate_python(player_died_payload)
-    connection = RecordingConnection(rowcount=rowcount)
-
-    assert insert_event(connection, event) is expected

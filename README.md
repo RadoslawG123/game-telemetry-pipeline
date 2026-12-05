@@ -16,7 +16,7 @@ A web dashboard presents death heatmaps, drop-off points and the progression fun
 
 ```text
 telemetry_pipeline/   # Python package: API (ETL later)
-tests/                # unit tests
+tests/                # tests (most without a database, some against a test database)
 docs/                 # design decisions log
 compose.yaml          # Docker Compose stack (PostgreSQL)
 alembic.ini           # database migrations configuration (Alembic)
@@ -83,9 +83,13 @@ docker compose down      # keeps the data (volume pgdata)
 docker compose down -v   # also DELETES all data in the volume
 ```
 
-Run the tests:
+Run the tests. Most tests need no database. The tests of storing events use a
+separate test database in the same container, so the database must be running.
+Create the test database once (its name is `POSTGRES_DB` from `.env` with `_test`
+added); the tests build its tables with the migrations and empty them before each test:
 
 ```bash
+docker compose exec db createdb -U telemetry_admin telemetry_test   # once
 pytest
 ```
 

@@ -1,133 +1,102 @@
 """Tests for the POST /events endpoint.
 
-Detailed validation rules are covered in test_events.py, and splitting an event
-into a table row in test_storage.py. These tests check which response the game
-gets in each case. The database engine is replaced with fakes through
-dependency_overrides (as in test_ready.py); tests against a real database come
-in skeleton step 3e-2.
+Most tests use the real test database (fixture db_engine in conftest.py): they
+send an event and then look at what was stored in raw_events. Detailed validation
+rules are covered in test_events.py.
 """
 
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
+import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import Engine, text
 from sqlalchemy.exc import OperationalError
 
 from telemetry_pipeline.api import app
 from telemetry_pipeline.db import get_engine
 
 
-class FakeResult:
-    """Result of a statement: only the number of affected rows is needed."""
-
-    def __init__(self, rowcount: int) -> None:
-        self.rowcount = rowcount
-
-
-class FakeConnection:
-    """Connection that records the parameters of each statement instead of running it."""
-
-    def __init__(self, rowcount: int) -> None:
-        self.rowcount = rowcount
-        self.executed_parameters: list[dict[str, Any]] = []
-
-    def __enter__(self) -> "FakeConnection":
-        return self
-
-    def __exit__(self, *exc_info: object) -> None:
-        return None
-
-    def execute(self, statement: object, parameters: dict[str, Any]) -> FakeResult:
-        self.executed_parameters.append(parameters)
-        return FakeResult(self.rowcount)
+def stored_events(engine: Engine) -> list[dict[str, Any]]:
+    """All rows of raw_events, each as a dictionary: column name -> value."""
+    with engine.connect() as connection:
+        result = connection.execute(text("SELECT * FROM raw_events"))
+        return [dict(row) for row in result.mappings()]
 
 
-class FakeEngine:
-    """Engine whose begin() always hands out the same FakeConnection.
-
-    rowcount=1 makes every insert look like a new event, rowcount=0 like a duplicate.
-    """
-
-    def __init__(self, rowcount: int) -> None:
-        self.connection = FakeConnection(rowcount)
-
-    def begin(self) -> FakeConnection:
-        return self.connection
-
-
-class UnreachableEngine:
-    """Engine whose database is down: starting a transaction fails as in SQLAlchemy."""
-
-    def begin(self) -> FakeConnection:
-        raise OperationalError("INSERT INTO raw_events", None, Exception("connection refused"))
-
-
-def use_engine(engine: object) -> None:
-    """Make the API use this fake instead of the real engine, until the test ends.
-
-    The override returns this very object, so the test can look into it afterwards.
-    The autouse fixture in conftest.py removes the override after each test.
-    """
-    app.dependency_overrides[get_engine] = lambda: engine
-
-
-def test_new_event_is_stored_and_accepted(
-    client: TestClient, player_died_payload: dict[str, Any]
+def test_new_event_is_stored(
+    client: TestClient, db_engine: Engine, player_died_payload: dict[str, Any]
 ) -> None:
-    engine = FakeEngine(rowcount=1)
-    use_engine(engine)
-
     response = client.post("/events", json=player_died_payload)
 
     assert response.status_code == 202
     assert response.json() == {"status": "accepted"}
-    assert len(engine.connection.executed_parameters) == 1
-    stored_row = engine.connection.executed_parameters[0]
-    assert stored_row["event_id"] == UUID(player_died_payload["event_id"])
+    rows = stored_events(db_engine)
+    assert len(rows) == 1
+    row = rows[0]
+    # received_at is set by the database at insert time, so only its type is checked.
+    assert isinstance(row.pop("received_at"), datetime)
+    assert row == {
+        "event_id": UUID("1b4e28ba-2fa1-4d3b-a3f5-ef19b5a7633b"),
+        "event_type": "player_died",
+        "schema_version": 1,
+        "player_id": UUID("6f1c2a9e-8d4b-4c1e-9b7a-2e5d3f4a1c00"),
+        "session_id": UUID("c0a8012e-7f3b-4e2a-8c1d-9a0b1c2d3e4f"),
+        "occurred_at": datetime(2026, 11, 24, 17, 40, tzinfo=UTC),
+        "game_version": "0.1.0",
+        "payload": {"x": 1750.0, "y": -700.0},
+    }
 
 
-def test_duplicate_event_is_accepted_and_marked(
-    client: TestClient, player_died_payload: dict[str, Any]
+def test_duplicate_event_is_stored_once(
+    client: TestClient, db_engine: Engine, player_died_payload: dict[str, Any]
 ) -> None:
-    use_engine(FakeEngine(rowcount=0))
+    first = client.post("/events", json=player_died_payload)
+    second = client.post("/events", json=player_died_payload)
 
-    response = client.post("/events", json=player_died_payload)
+    assert first.json() == {"status": "accepted"}
+    assert second.status_code == 202
+    assert second.json() == {"status": "duplicate"}
+    assert len(stored_events(db_engine)) == 1
 
-    assert response.status_code == 202
-    assert response.json() == {"status": "duplicate"}
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        pytest.param({"occurred_at": "2026-11-24T17:40:00"}, id="time_without_timezone"),
+        pytest.param({"event_type": "player_jumped"}, id="unknown_event_type"),
+    ],
+)
+def test_invalid_event_is_rejected_and_not_stored(
+    client: TestClient,
+    db_engine: Engine,
+    player_died_payload: dict[str, Any],
+    overrides: dict[str, Any],
+) -> None:
+    response = client.post("/events", json=player_died_payload | overrides)
+
+    assert response.status_code == 422
+    assert stored_events(db_engine) == []
+
+
+class UnreachableEngine:
+    """Engine whose database is down: starting a transaction fails as in SQLAlchemy.
+
+    The real test database cannot easily be switched off in the middle of the
+    tests, so this one case uses a fake.
+    """
+
+    def begin(self) -> None:
+        raise OperationalError("INSERT INTO raw_events", None, Exception("connection refused"))
 
 
 def test_event_gets_503_when_database_is_unreachable(
     client: TestClient, player_died_payload: dict[str, Any]
 ) -> None:
-    use_engine(UnreachableEngine())
+    app.dependency_overrides[get_engine] = UnreachableEngine
 
     response = client.post("/events", json=player_died_payload)
 
     assert response.status_code == 503
     assert response.json() == {"detail": "Database is not reachable"}
-
-
-def test_invalid_event_is_rejected_without_using_the_database(
-    client: TestClient, player_died_payload: dict[str, Any]
-) -> None:
-    engine = FakeEngine(rowcount=1)
-    use_engine(engine)
-    payload = player_died_payload | {"occurred_at": "2026-11-24T17:40:00"}
-
-    response = client.post("/events", json=payload)
-
-    assert response.status_code == 422
-    assert engine.connection.executed_parameters == []
-
-
-def test_unknown_event_type_is_rejected_by_discriminator(
-    client: TestClient, player_died_payload: dict[str, Any]
-) -> None:
-    use_engine(FakeEngine(rowcount=1))
-    payload = player_died_payload | {"event_type": "player_jumped"}
-
-    response = client.post("/events", json=payload)
-
-    assert response.status_code == 422
-    assert response.json()["detail"][0]["type"] == "union_tag_invalid"
