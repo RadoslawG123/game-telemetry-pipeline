@@ -5,9 +5,6 @@ dependency_overrides, so these tests do not need a running PostgreSQL.
 Tests against a real database come in skeleton step 3e.
 """
 
-from collections.abc import Iterator
-
-import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.exc import OperationalError
 
@@ -40,13 +37,6 @@ class UnreachableEngine:
 
     def connect(self) -> FakeConnection:
         raise OperationalError("SELECT 1", None, Exception("connection refused"))
-
-
-@pytest.fixture(autouse=True)
-def clear_dependency_overrides() -> Iterator[None]:
-    """Run the test, then remove the overrides, so tests do not affect each other."""
-    yield
-    app.dependency_overrides.clear()
 
 
 def test_ready_returns_ok_when_database_answers(client: TestClient) -> None:

@@ -1,5 +1,6 @@
 """Shared pytest fixtures, available to all tests in this directory without importing."""
 
+from collections.abc import Iterator
 from typing import Any
 
 import pytest
@@ -12,6 +13,17 @@ from telemetry_pipeline.api import app
 def client() -> TestClient:
     """Test client that calls the app in-process, without a running server."""
     return TestClient(app)
+
+
+@pytest.fixture(autouse=True)
+def clear_dependency_overrides() -> Iterator[None]:
+    """Run the test, then remove dependency overrides (fake engines).
+
+    autouse=True: every test uses this fixture automatically, so an override set
+    in one test never leaks into the next one.
+    """
+    yield
+    app.dependency_overrides.clear()
 
 
 @pytest.fixture
