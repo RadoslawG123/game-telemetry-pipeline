@@ -17,6 +17,9 @@ htmlcov/
 # Local data - real player data must never land in the repo (see D7)
 data/
 
+# Generated charts - made from player data, so they never land in the repo (see D7)
+output/
+
 # IDE and OS files
 .vscode/
 .idea/

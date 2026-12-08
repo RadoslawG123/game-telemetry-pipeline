@@ -103,3 +103,10 @@ uvicorn telemetry_pipeline.api:app --reload
 - Readiness check (the API can reach the database, needs `.env` and a running database):
   http://127.0.0.1:8000/ready
 - Interactive API docs (Swagger UI): http://127.0.0.1:8000/docs
+
+Draw the map of player deaths (positions of `player_died` events over the level
+area; needs a running database, the image is saved to `output/death_map.png`):
+
+```bash
+python -m telemetry_pipeline.death_map
+```

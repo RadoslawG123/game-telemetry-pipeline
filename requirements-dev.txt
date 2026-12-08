@@ -4,3 +4,5 @@
 pytest==9.2.0
 # Required by fastapi.testclient.TestClient (Starlette deprecated plain httpx).
 httpx2==2.16.2
+# Charts for analysis and figures in the thesis (death map, D9).
+matplotlib==3.11.2
