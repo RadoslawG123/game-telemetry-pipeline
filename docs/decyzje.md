@@ -348,6 +348,27 @@ Jedyna wersja dziennika znajduje się w repozytorium systemu: `docs/decyzje.md`.
   - Melcer E.F., Cuerdo M.A.M.: Death & Rebirth in Platformer Games, w: Game User Experience and Player-Centered Design, Springer 2020 – przeszkody, warunki śmierci, utrata postępu, miejsce odrodzenia (do sprawdzenia w oryginale).
 - **Status:** przyjęte (backend wdrożony: modele w `events.py`, migracja `seq`, testy; gra – gałąź `feature/telemetry-events`)
 
+## D33. Zakres badania: znajomi autora i osoby przez nich polecone
+
+- **Decyzja:** Build `v1.0-badanie` trafia wyłącznie do znajomych autora oraz osób, które znajomi polecą. Każdy uczestnik dostaje grę bezpośrednio od autora, razem z klauzulą informacyjną, i potwierdza zgodę na udział przed pobraniem gry; potwierdzenia są przechowywane razem z danymi badania. Gra nie jest udostępniana publicznie (internet, serwer Discord koła naukowego), a uczestnicy nie przekazują jej dalej, tylko polecają kolejne osoby autorowi.
+- **Uzasadnienie:**
+  - Autor wie, kto dostał build, i ma kontakt z każdym uczestnikiem, więc może przekazać klauzulę, odebrać zgodę i obsłużyć żądanie usunięcia danych (D5, D27).
+  - Badanie trwa w okresie świątecznym, w tym przez kilka dni, w których autor nie może reagować na bieżąco; przy uczestnikach znanych bezpośrednio lub przez znajomych pytania i żądania można obsłużyć z opóźnieniem.
+  - Brak publicznej rekrutacji skraca przygotowania: nie jest potrzebna zgoda administratorów serwera Discord koła naukowego ani czas na publikację ogłoszenia.
+  - Mniejsze ryzyko fałszywych danych od osób spoza badania (D4); podstawowe zabezpieczenia serwera obowiązują niezależnie od zakresu.
+  - Polecenia przez znajomych zwiększają liczbę uczestników bez utraty kontroli nad tym, kto dostał grę.
+  - RODO obowiązuje także przy znajomych: wyjątek dla czynności o czysto osobistym lub domowym charakterze (art. 2 ust. 2 lit. c) nie obejmuje badania na potrzeby pracy dyplomowej, więc klauzula, zgoda i usuwanie danych na żądanie zostają (D5).
+- **Wady przyjętego rozwiązania:**
+  - Mniej uczestników niż przy rekrutacji publicznej.
+  - Próba nieprzypadkowa (dobór wygodny, częściowo przez polecenia): wyniki opisują tę grupę, a nie graczy ogółem; znajomi mogą też grać inaczej niż obce osoby (np. dłużej, z uprzejmości). Do opisania w ograniczeniach badania.
+  - Przekazanie gry każdej osobie osobno wymaga więcej pracy autora niż jeden publiczny link.
+- **Rozważane alternatywy:**
+  - znajomi i ogłoszenie na serwerze Discord koła naukowego AGH Code Industry (odrzucone: zgoda administratorów i czas na publikację przed świętami, obsługa nieznanych osób w czasie, gdy autor nie może reagować, potrzeba dodatkowych zabezpieczeń przed fałszywymi danymi);
+  - prywatny link przekazywany dalej przez znajomych (odrzucone: autor nie wiedziałby, kto ma grę i czy dostał klauzulę);
+  - start ze znajomymi i rozszerzenie rekrutacji na publiczną w trakcie badania (odrzucone: zmiana klauzuli w trakcie badania, brak obsługi nowych uczestników w czasie nieobecności autora).
+- **Źródła:** Rozporządzenie Parlamentu Europejskiego i Rady (UE) 2016/679 (RODO), art. 2 ust. 2 lit. c.
+- **Status:** przyjęte (klauzula informacyjna i potwierdzenie zgody – do przygotowania)
+
 ---
 
 ## Do ustalenia
@@ -364,7 +385,7 @@ Jedyna wersja dziennika znajduje się w repozytorium systemu: `docs/decyzje.md`.
 - [ ] Omówić z promotorem: jeśli wielu testerów zagra tylko raz, retencja wielodniowa będzie bliska zera – główny nacisk na lejek progresji w obrębie sesji; doprecyzować, co promotor rozumie przez „lejek retencji” (w pierwszym mailu: „lejek retencji graczy (lejek progresji)”)
 - [ ] Omówić z promotorem: przy kilkudziesięciu testerach rage quit da się opisać jako studium przypadków z jawną regułą heurystyczną i opisanymi ograniczeniami (bez modelu predykcyjnego) – czy to wystarczy; oczekiwany poziom testów (D29)
 - [ ] Krótka ankieta po grze (powód zakończenia gry, poziom frustracji) do sprawdzenia reguły rage quit; powiązanie z danymi przez kod gracza pokazywany w grze (ten sam mechanizm co przy usuwaniu danych, D27); ujęcie w klauzuli – z promotorem
-- [ ] Rekrutacja testerów: znajomi i Discord koła naukowego AGH Code Industry; zgoda administratorów koła na post; klauzula informacyjna dostępna przed pobraniem gry; koło jako grupa o ponadprzeciętnym doświadczeniu – opisać jako cechę próby
+- [x] Rekrutacja testerów: znajomi i Discord koła naukowego AGH Code Industry; zgoda administratorów koła na post; klauzula informacyjna dostępna przed pobraniem gry; koło jako grupa o ponadprzeciętnym doświadczeniu – opisać jako cechę próby – ostatecznie tylko znajomi i osoby przez nich polecone, bez Discorda koła (D33)
 - [ ] Notatki z rozdz. 2 i 10 książki Game Analytics (później)
 - [ ] Technologia dashboardu
 - [ ] Hosting backendu na czas zbierania danych od testerów – kandydat: maszyna wirtualna w CloudFerro z docker compose (dane w UE, posiadane kredyty; sprawdzić ich ważność); zasady dostępu do bazy w D23
