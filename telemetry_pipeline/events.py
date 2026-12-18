@@ -14,6 +14,17 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, FiniteFloat
 # error 500; checking it here rejects it with 422 instead (D32).
 PG_INTEGER_MAX = 2_147_483_647
 
+# The level has 7 checkpoints; checkpoints, segments and coins are numbered by
+# them, from the node names in the game scene (CheckpointN, CoinN, D32).
+LAST_CHECKPOINT = 7
+
+# Segment of the level: number of the last activated checkpoint, 0 before the
+# first one (SaverLoader.last_checkpoint in the game, D32).
+Segment = Annotated[int, Field(ge=0, le=LAST_CHECKPOINT)]
+
+# What killed the player: spikes in the tile map, a moving block with spikes or
+# spikes on the conveyor belt (D32).
+DeathCause = Literal["tile_spikes", "moving_block", "conveyor_spikes"]
 
 class EventBase(BaseModel):
     """Envelope shared by all events."""
@@ -43,6 +54,13 @@ class PlayerDied(EventBase):
     event_type: Literal["player_died"]
     x: FiniteFloat = Field(description="Level coordinates: pixels, local to the Game node.")
     y: FiniteFloat = Field(description="Level coordinates: pixels, local to the Game node, y points down.")
+    segment: Segment = Field(description="Segment in which the player died.")
+    cause: DeathCause = Field(description="Kind of obstacle that killed the player.")
+    obstacle: str = Field(
+        min_length=1,
+        max_length=64,
+        description="Name of the obstacle node in the game scene; for tile spikes, the tile map.",
+    )
 
 
 # All event types accepted by the API. Pydantic reads "event_type" and validates

@@ -30,7 +30,13 @@ def test_event_to_row_splits_envelope_and_payload(player_died_payload: dict[str,
     row = event_to_row(event)
 
     # pop() removes payload from row, so the rest can be compared as a whole.
-    assert json.loads(row.pop("payload")) == {"x": 1750.0, "y": -700.0}
+    assert json.loads(row.pop("payload")) == {
+        "x": 1750.0,
+        "y": -700.0,
+        "segment": 3,
+        "cause": "moving_block",
+        "obstacle": "MB_Spikes2",
+    }
     assert row == {
         "event_id": UUID("1b4e28ba-2fa1-4d3b-a3f5-ef19b5a7633b"),
         "event_type": "player_died",

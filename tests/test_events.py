@@ -32,6 +32,9 @@ def test_valid_player_died_is_accepted(player_died_payload: dict[str, Any]) -> N
         "event_type",
         "x",
         "y",
+        "segment",
+        "cause",
+        "obstacle",
     ],
 )
 def test_missing_field_is_rejected(player_died_payload: dict[str, Any], field: str) -> None:
@@ -52,6 +55,9 @@ def test_missing_field_is_rejected(player_died_payload: dict[str, Any], field: s
         pytest.param({"event_id": "not-a-uuid"}, id="invalid_uuid"),
         pytest.param({"game_version": ""}, id="empty_game_version"),
         pytest.param({"x": float("nan")}, id="non_finite_position"),
+        pytest.param({"segment": 8}, id="segment_after_last_checkpoint"),
+        pytest.param({"cause": "lava"}, id="unknown_death_cause"),
+        pytest.param({"obstacle": ""}, id="empty_obstacle"),
         pytest.param({"cheat_mode": True}, id="unknown_field"),
     ],
 )

@@ -47,7 +47,13 @@ def test_new_event_is_stored(
         "seq": 1,
         "occurred_at": datetime(2026, 11, 24, 17, 40, tzinfo=UTC),
         "game_version": "0.1.0",
-        "payload": {"x": 1750.0, "y": -700.0},
+        "payload": {
+            "x": 1750.0,
+            "y": -700.0,
+            "segment": 3,
+            "cause": "moving_block",
+            "obstacle": "MB_Spikes2",
+        },
     }
 
 def test_largest_seq_is_stored(

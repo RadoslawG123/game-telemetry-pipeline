@@ -105,4 +105,7 @@ def player_died_payload() -> dict[str, Any]:
         "event_type": "player_died",
         "x": 1750.0,
         "y": -700.0,
+        "segment": 3,
+        "cause": "moving_block",
+        "obstacle": "MB_Spikes2",
     }
