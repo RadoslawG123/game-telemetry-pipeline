@@ -1,7 +1,8 @@
 """Telemetry event models shared by the API and, later, the ETL pipeline.
 
 Every event has the same envelope (EventBase) plus fields specific to its type.
-The model is provisional (walking skeleton, D9) and will be frozen before v1.0-badanie.
+This is the final event model (D32): it is frozen before v1.0-badanie (D3), so
+new types or fields mean a new schema_version.
 """
 
 from typing import Annotated, Literal
@@ -22,9 +23,31 @@ LAST_CHECKPOINT = 7
 # first one (SaverLoader.last_checkpoint in the game, D32).
 Segment = Annotated[int, Field(ge=0, le=LAST_CHECKPOINT)]
 
+# Number of a checkpoint (CheckpointN in the game scene).
+CheckpointNumber = Annotated[int, Field(ge=1, le=LAST_CHECKPOINT)]
+
+# Where picked coins were secured: a checkpoint number, or LEVEL_END, one past
+# the last checkpoint, for the end of the level (EndGameZone). Coins picked in
+# segment N are normally secured at N + 1, so the end of the level comes right
+# after checkpoint 7 (D32).
+LEVEL_END = LAST_CHECKPOINT + 1
+SecuringPoint = Annotated[int, Field(ge=1, le=LEVEL_END)]
+
+# Number of a coin (CoinN): coin N lies in segment N, so the range is the same.
+CoinNumber = Annotated[int, Field(ge=1, le=LAST_CHECKPOINT)]
+
+# Coins lost or secured at once: at least one (the game sends no event for an
+# empty list, D32), at most all of them.
+CoinList = Annotated[list[CoinNumber], Field(min_length=1, max_length=LAST_CHECKPOINT)]
+
+# A counter taken from the game (time, deaths). The ETL casts it to the integer
+# type, so it has to fit there.
+Counter = Annotated[int, Field(ge=0, le=PG_INTEGER_MAX)]
+
 # What killed the player: spikes in the tile map, a moving block with spikes or
 # spikes on the conveyor belt (D32).
 DeathCause = Literal["tile_spikes", "moving_block", "conveyor_spikes"]
+
 
 class EventBase(BaseModel):
     """Envelope shared by all events."""
@@ -48,6 +71,29 @@ class EventBase(BaseModel):
     schema_version: Literal[2] = Field(description="Version of the event format (2 since D32).")
 
 
+class SessionStarted(EventBase):
+    """The game was launched: the first event of every session."""
+
+    event_type: Literal["session_started"]
+
+
+class LevelStarted(EventBase):
+    """The player entered the level from the main menu."""
+
+    event_type: Literal["level_started"]
+    mode: Literal["new_game", "continue"] = Field(
+        description="new_game: the Start button (save deleted); continue: the Continue button."
+    )
+    segment: Segment = Field(description="Segment in which the player starts.")
+
+
+class CheckpointReached(EventBase):
+    """A checkpoint was activated for the first time in this playthrough."""
+
+    event_type: Literal["checkpoint_reached"]
+    checkpoint: CheckpointNumber
+
+
 class PlayerDied(EventBase):
     """The player died."""
 
@@ -63,7 +109,95 @@ class PlayerDied(EventBase):
     )
 
 
-# All event types accepted by the API. Pydantic reads "event_type" and validates
-# the payload against the matching model. New types are added with "|",
-# e.g. PlayerDied | CheckpointReached.
-Event = Annotated[PlayerDied, Field(discriminator="event_type")]
+class LevelCompleted(EventBase):
+    """The player reached the end of the level.
+
+    The values come from the game's own counters, independent of telemetry; the
+    ETL compares them with its results to check that no events were lost (D32).
+    """
+
+    event_type: Literal["level_completed"]
+    game_time: Counter = Field(description="Game timer in seconds, counted since Start, across sessions.")
+    deaths: Counter = Field(description="Death counter of the game, counted since Start, across sessions.")
+    coins: int = Field(ge=0, le=LAST_CHECKPOINT, description="Number of secured coins.")
+
+
+class GamePaused(EventBase):
+    """The game was paused."""
+
+    event_type: Literal["game_paused"]
+    reason: Literal["esc", "window_close"] = Field(
+        description="esc: the Esc key; window_close: the window's close button, which pauses the level."
+    )
+
+
+class GameResumed(EventBase):
+    """The player pressed Resume in the pause menu."""
+
+    event_type: Literal["game_resumed"]
+
+
+class LevelExited(EventBase):
+    """The player left the level for the main menu from the pause menu."""
+
+    event_type: Literal["level_exited"]
+    segment: Segment
+    x: FiniteFloat = Field(description="Player position in level coordinates, as in player_died.")
+    y: FiniteFloat = Field(description="Player position in level coordinates, as in player_died.")
+
+
+class Heartbeat(EventBase):
+    """Sent every 15 s while the level is played (not in pause, not in menus).
+
+    The only name that breaks the convention of D19: a periodic signal, not a
+    fact from the gameplay (D32).
+    """
+
+    event_type: Literal["heartbeat"]
+    segment: Segment
+    x: FiniteFloat = Field(description="Player position in level coordinates, as in player_died.")
+    y: FiniteFloat = Field(description="Player position in level coordinates, as in player_died.")
+
+
+class CoinPicked(EventBase):
+    """The player picked up a coin; it is not secured yet."""
+
+    event_type: Literal["coin_picked"]
+    coin: CoinNumber
+    segment: Segment = Field(description="Segment in which the coin was picked up.")
+
+
+class CoinSecured(EventBase):
+    """Picked coins became secured: at a new checkpoint or at the end of the level."""
+
+    event_type: Literal["coin_secured"]
+    coins: CoinList
+    checkpoint: SecuringPoint = Field(
+        description="Checkpoint that secured the coins; 8 (LEVEL_END) at the end of the level."
+    )
+
+
+class CoinLost(EventBase):
+    """The player died while holding coins that were not secured."""
+
+    event_type: Literal["coin_lost"]
+    coins: CoinList
+
+
+# All event types accepted by the API (D32). Pydantic reads "event_type" and
+# validates the payload against the matching model.
+Event = Annotated[
+    SessionStarted
+    | LevelStarted
+    | CheckpointReached
+    | PlayerDied
+    | LevelCompleted
+    | GamePaused
+    | GameResumed
+    | LevelExited
+    | Heartbeat
+    | CoinPicked
+    | CoinSecured
+    | CoinLost,
+    Field(discriminator="event_type"),
+]

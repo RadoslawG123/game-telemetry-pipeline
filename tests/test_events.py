@@ -66,3 +66,23 @@ def test_invalid_value_is_rejected(
 ) -> None:
     with pytest.raises(ValidationError):
         event_adapter.validate_python(player_died_payload | overrides)
+
+@pytest.mark.parametrize(
+    ("event_type", "fields"),
+    [
+        pytest.param("level_started", {"mode": "restart", "segment": 0}, id="unknown_start_mode"),
+        pytest.param("game_paused", {"reason": "alt_f4"}, id="unknown_pause_reason"),
+        pytest.param("checkpoint_reached", {"checkpoint": 0}, id="checkpoint_zero"),
+        pytest.param("coin_picked", {"coin": 8, "segment": 7}, id="coin_after_last"),
+        pytest.param("coin_lost", {"coins": []}, id="empty_coin_list"),
+        pytest.param("coin_secured", {"coins": [2]}, id="secured_without_checkpoint"),
+        pytest.param(
+            "level_completed", {"game_time": 10, "deaths": -1, "coins": 0}, id="negative_counter"
+        ),
+    ],
+)
+def test_invalid_event_fields_are_rejected(
+    envelope: dict[str, Any], event_type: str, fields: dict[str, Any]
+) -> None:
+    with pytest.raises(ValidationError):
+        event_adapter.validate_python(envelope | {"event_type": event_type} | fields)

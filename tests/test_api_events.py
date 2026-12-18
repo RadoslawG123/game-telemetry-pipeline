@@ -117,3 +117,37 @@ def test_event_gets_503_when_database_is_unreachable(
 
     assert response.status_code == 503
     assert response.json() == {"detail": "Database is not reachable"}
+
+# One valid example of every event type of D32 except player_died, which is
+# tested above: the fields specific to the type, as the game sends them.
+# coin_secured is there twice: at a checkpoint and at the end of the level (LEVEL_END = 8).
+EVENT_EXAMPLES = [
+    pytest.param("session_started", {}, id="session_started"),
+    pytest.param("level_started", {"mode": "new_game", "segment": 0}, id="level_started"),
+    pytest.param("checkpoint_reached", {"checkpoint": 3}, id="checkpoint_reached"),
+    pytest.param("level_completed", {"game_time": 845, "deaths": 37, "coins": 5}, id="level_completed"),
+    pytest.param("game_paused", {"reason": "window_close"}, id="game_paused"),
+    pytest.param("game_resumed", {}, id="game_resumed"),
+    pytest.param("level_exited", {"segment": 2, "x": -3000.5, "y": 12.0}, id="level_exited"),
+    pytest.param("heartbeat", {"segment": 5, "x": 1800.0, "y": -650.0}, id="heartbeat"),
+    pytest.param("coin_picked", {"coin": 4, "segment": 4}, id="coin_picked"),
+    pytest.param("coin_secured", {"coins": [2, 3], "checkpoint": 4}, id="coin_secured_at_checkpoint"),
+    pytest.param("coin_secured", {"coins": [7], "checkpoint": 8}, id="coin_secured_at_level_end"),
+    pytest.param("coin_lost", {"coins": [5]}, id="coin_lost"),
+]
+
+
+@pytest.mark.parametrize(("event_type", "fields"), EVENT_EXAMPLES)
+def test_every_event_type_is_stored(
+    client: TestClient,
+    db_engine: Engine,
+    envelope: dict[str, Any],
+    event_type: str,
+    fields: dict[str, Any],
+) -> None:
+    response = client.post("/events", json=envelope | {"event_type": event_type} | fields)
+
+    assert response.status_code == 202
+    rows = stored_events(db_engine)
+    # The type goes to its column, the type's own fields to payload unchanged.
+    assert [(row["event_type"], row["payload"]) for row in rows] == [(event_type, fields)] 

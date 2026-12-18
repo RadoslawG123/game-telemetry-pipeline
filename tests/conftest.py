@@ -92,8 +92,8 @@ def db_engine(session_db_engine: Engine) -> Engine:
 
 
 @pytest.fixture
-def player_died_payload() -> dict[str, Any]:
-    """Valid player_died event as the game would send it. Synthetic data only (D7)."""
+def envelope() -> dict[str, Any]:
+    """Envelope of a valid event (D18, D32), without event_type. Synthetic data only (D7)."""
     return {
         "event_id": "1b4e28ba-2fa1-4d3b-a3f5-ef19b5a7633b",
         "player_id": "6f1c2a9e-8d4b-4c1e-9b7a-2e5d3f4a1c00",
@@ -102,6 +102,13 @@ def player_died_payload() -> dict[str, Any]:
         "occurred_at": "2026-11-24T17:40:00Z",
         "game_version": "0.1.0",
         "schema_version": 2,
+    }
+
+
+@pytest.fixture
+def player_died_payload(envelope: dict[str, Any]) -> dict[str, Any]:
+    """Valid player_died event as the game would send it. Synthetic data only (D7)."""
+    return envelope | {
         "event_type": "player_died",
         "x": 1750.0,
         "y": -700.0,
