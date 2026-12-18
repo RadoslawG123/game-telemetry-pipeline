@@ -34,9 +34,10 @@ def test_event_to_row_splits_envelope_and_payload(player_died_payload: dict[str,
     assert row == {
         "event_id": UUID("1b4e28ba-2fa1-4d3b-a3f5-ef19b5a7633b"),
         "event_type": "player_died",
-        "schema_version": 1,
+        "schema_version": 2,
         "player_id": UUID("6f1c2a9e-8d4b-4c1e-9b7a-2e5d3f4a1c00"),
         "session_id": UUID("c0a8012e-7f3b-4e2a-8c1d-9a0b1c2d3e4f"),
+        "seq": 1,
         "occurred_at": datetime(2026, 11, 24, 17, 40, tzinfo=UTC),
         "game_version": "0.1.0",
     }

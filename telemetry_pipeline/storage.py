@@ -20,6 +20,7 @@ ENVELOPE_COLUMNS = (
     "schema_version",
     "player_id",
     "session_id",
+    "seq",
     "occurred_at",
     "game_version",
 )
@@ -30,11 +31,11 @@ ENVELOPE_COLUMNS = (
 INSERT_EVENT = text(
     """
     INSERT INTO raw_events (
-        event_id, event_type, schema_version, player_id, session_id,
+        event_id, event_type, schema_version, player_id, session_id, seq,
         occurred_at, game_version, payload
     )
     VALUES (
-        :event_id, :event_type, :schema_version, :player_id, :session_id,
+        :event_id, :event_type, :schema_version, :player_id, :session_id, :seq,
         :occurred_at, :game_version, CAST(:payload AS jsonb)
     )
     ON CONFLICT (event_id) DO NOTHING

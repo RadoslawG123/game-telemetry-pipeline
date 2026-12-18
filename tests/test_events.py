@@ -5,7 +5,7 @@ from typing import Any
 import pytest
 from pydantic import TypeAdapter, ValidationError
 
-from telemetry_pipeline.events import Event, PlayerDied
+from telemetry_pipeline.events import PG_INTEGER_MAX, Event, PlayerDied
 
 # Validates input the same way the API does: the model is chosen by event_type.
 event_adapter = TypeAdapter(Event)
@@ -25,6 +25,7 @@ def test_valid_player_died_is_accepted(player_died_payload: dict[str, Any]) -> N
         "event_id",
         "player_id",
         "session_id",
+        "seq",
         "occurred_at",
         "game_version",
         "schema_version",
@@ -45,7 +46,9 @@ def test_missing_field_is_rejected(player_died_payload: dict[str, Any], field: s
     [
         pytest.param({"event_type": "player_jumped"}, id="unknown_event_type"),
         pytest.param({"occurred_at": "2026-11-24T17:40:00"}, id="time_without_timezone"),
-        pytest.param({"schema_version": 2}, id="unsupported_schema_version"),
+        pytest.param({"schema_version": 1}, id="old_schema_version"),
+        pytest.param({"seq": 0}, id="seq_zero"),
+        pytest.param({"seq": PG_INTEGER_MAX + 1}, id="seq_above_integer_range"),
         pytest.param({"event_id": "not-a-uuid"}, id="invalid_uuid"),
         pytest.param({"game_version": ""}, id="empty_game_version"),
         pytest.param({"x": float("nan")}, id="non_finite_position"),
