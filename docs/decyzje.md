@@ -403,6 +403,75 @@ Jedyna wersja dziennika znajduje się w repozytorium systemu: `docs/decyzje.md`.
 - **Źródła:** RFC 9110 – HTTP Semantics, sekcje 15.5.9 (408), 15.6.3–15.6.5 (502, 503, 504), 10.2.3 (`Retry-After`) (https://www.rfc-editor.org/rfc/rfc9110.html); RFC 6585, sekcja 4 – 429 Too Many Requests (https://www.rfc-editor.org/rfc/rfc6585.html); Brooker M.: Timeouts, retries, and backoff with jitter, Amazon Builders' Library (https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/); Google Cloud Storage – Retry strategy (https://cloud.google.com/storage/docs/retry-strategy); Unity Analytics – zachowanie SDK (https://docs.unity.com/en-us/analytics/sdks-and-apis/sdk-behaviour); GameAnalytics – zalecenia dla SDK (https://docs.gameanalytics.com/event-tracking-and-integrations/sdks-and-collection-api/api/event-types/); dokumentacja Godot 4.4 – `Timer` (https://docs.godotengine.org/en/4.4/classes/class_timer.html).
 - **Status:** przyjęte (sprawdzone testem z serwerem testowym zwracającym kolejno 502, 429, 202, 500 i 503 oraz testem z wyłączonym API)
 
+## D35. API na serwerze: obraz Dockera budowany z repozytorium i osobny plik Compose dla serwera
+
+- **Decyzja:**
+  - API działa na serwerze w kontenerze. Obraz powstaje z `Dockerfile` w repozytorium systemu i jest budowany na samym serwerze (`git clone`, `docker compose build`), bez rejestru obrazów.
+  - Obraz bazowy `python:3.14.11-slim-trixie` (Python 3.14 – D16; Debian 13, jak obraz bazy – D22). W obrazie są tylko zależności uruchomieniowe, kod API i migracje; `.dockerignore` wyklucza m.in. `.env`, testy i dokumentację.
+  - Zależności instalowane z `requirements.lock`: pełna lista pakietów z dokładnymi wersjami, także pośrednich (D11), ustalona dla Linuksa i Pythona 3.14. `requirements.txt` zostaje listą zależności bezpośrednich.
+  - Proces API działa jako zwykły użytkownik systemu w kontenerze (nie `root`); uvicorn z `--no-access-log`.
+  - Ustawienia serwera są w osobnym pliku `compose.server.yaml`, dokładanym do `compose.yaml` (na serwerze `COMPOSE_FILE=compose.yaml:compose.server.yaml` w `.env`). Lokalnie nic się nie zmienia: `docker compose` uruchamia tylko bazę. Plik serwera dodaje usługę `api`, zadanie `migrate`, automatyczny restart (`restart: unless-stopped`) bazy i API oraz limit logów Dockera (3 pliki po 10 MB na kontener).
+  - API łączy się z bazą jako osobna rola (`API_DB_USER`, D23). Migracje uruchamia ręcznie zadanie `migrate` z danymi administratora bazy: `docker compose run --rm migrate`.
+  - Port API jest opublikowany tylko na `127.0.0.1:8000` serwera (sprawdzanie przez SSH); z internetu API jest dostępne wyłącznie przez serwer pośredniczący.
+- **Uzasadnienie:**
+  - Budowanie na serwerze z publicznego repozytorium wymaga najmniej elementów (bez rejestru, tokenów i CI), a na serwerze działa dokładnie kod z GitHuba. Aktualizacja: `git pull` i `docker compose build`.
+  - Obraz `slim` jest mniejszy i nie ma kompilatorów; nie są potrzebne, bo wszystkie zależności mają gotowe pakiety binarne dla Linuksa i Pythona 3.14 (sprawdzone przed budowaniem).
+  - Pełna lista wersji sprawia, że przebudowa obrazu w trakcie badania (np. po poprawce) instaluje te same pakiety. Bez niej zależności pośrednie (np. Starlette) mogłyby zmienić wersję bez wiedzy autora (D11).
+  - Zwykły użytkownik zamiast `root` ogranicza skutki błędu w API: nie daje on uprawnień administratora w kontenerze.
+  - uvicorn domyślnie zapisuje każde żądanie razem z adresem IP klienta; wyłączenie dziennika żądań realizuje minimalizację danych (D5).
+  - Osobny plik serwera zostawia lokalną pracę bez zmian (baza w Compose, API z venv), a wszystkie różnice serwera są w jednym miejscu.
+  - Docker domyślnie nie ogranicza rozmiaru logów; bez limitu mogłyby z czasem zapełnić dysk serwera w czasie badania.
+  - Automatyczny restart skraca przerwy po awarii i po restarcie maszyny (np. prace serwisowe dostawcy), a krótkie przerwy prawie nie powodują utraty zdarzeń (D34).
+  - Tworzenie tabel wymaga uprawnień administratora, których API nie ma (D23); migracje są uruchamiane świadomie, raz na zmianę schematu, a nie przy każdym starcie API.
+- **Wady przyjętego rozwiązania:**
+  - Budowanie na serwerze trwa chwilę i wymaga dostępu serwera do Docker Hub i PyPI. Gdyby repozytorium stało się prywatne, serwer potrzebowałby klucza tylko do odczytu.
+  - Dwie listy zależności: po zmianie `requirements.txt` trzeba ponownie wygenerować `requirements.lock` (polecenie w nagłówku pliku).
+  - `requirements.lock` nie zawiera sum kontrolnych pakietów, więc nie chroni przed podmienionym pakietem w PyPI.
+- **Rozważane alternatywy:**
+  - obraz budowany przez GitHub Actions i wysyłany do rejestru (GHCR), skąd pobiera go serwer (odrzucone: konfiguracja workflow i uprawnień do rejestru; korzyść – powtarzalne budowanie – niewielka przy jednym serwerze);
+  - budowanie na komputerze autora i kopiowanie obrazu na serwer (`docker save` / `docker load`) (odrzucone: ręczne, plik kilkuset MB, mało pamięci na komputerze autora);
+  - pełny obraz `python:3.14.11-trixie` (odrzucone: kilkakrotnie większy, kompilatory niepotrzebne);
+  - obraz Alpine (odrzucone: inna biblioteka C (musl) niż w gotowych pakietach `manylinux`, ryzyko kompilowania zależności);
+  - jeden plik Compose z profilem serwera albo uruchamianie lokalnie tylko usługi `db` (odrzucone: lokalnie łatwo przypadkiem uruchomić usługi serwera, a restart i limity logów dotyczyłyby też komputera autora);
+  - migracje przy każdym starcie kontenera API (odrzucone: API potrzebowałoby uprawnień administratora bazy);
+  - lista wersji z sumami kontrolnymi (`--require-hashes`) (odrzucone na razie: trudniejsza aktualizacja; do rozważenia po badaniu);
+  - przypięcie obrazu bazowego do skrótu (digest) zamiast tagu, zalecane przez Dockera, bo tagi mogą się zmieniać (odłożone: tag `3.14.11-slim-trixie` wskazuje konkretne wydanie Pythona, choć może być odświeżany poprawkami systemu; skrót można dopisać po pierwszym zbudowaniu na serwerze).
+- **Źródła:** Docker – dobre praktyki budowania obrazów (https://docs.docker.com/build/building/best-practices/); Docker Compose – łączenie kilku plików i `COMPOSE_FILE` (https://docs.docker.com/compose/how-tos/multiple-compose-files/merge/); Docker – sterownik logów `json-file`, `max-size` i `max-file` (https://docs.docker.com/engine/logging/drivers/json-file/); uvicorn – ustawienia, `--no-access-log` (https://www.uvicorn.org/settings/); Docker Hub – oficjalny obraz `python` (https://hub.docker.com/_/python).
+- **Status:** przyjęte (sprawdzone 20.12.2026: obraz zbudowany lokalnie i na serwerze, pakiety zgodne z `requirements.lock`, proces jako użytkownik `api`, migracje przez `migrate`, zapis i duplikat przez API, brak adresów IP w logach, automatyczny start po restarcie maszyny)
+
+## D36. Serwer badania: maszyna wirtualna w CloudFerro, dostęp i zabezpieczenia
+
+- **Decyzja:**
+  - System działa na maszynie wirtualnej w chmurze CloudFerro, w regionie WAW4-1 (Polska), w osobnym projekcie przeznaczonym tylko dla badania: Ubuntu 24.04 LTS, typ `eo1.medium` (2 vCPU, 4 GB RAM, 16 GB dysku), publiczny adres IP przypisany przez router projektu. Koszty pokrywają kredyty CloudFerro na koncie autora (nagroda z hackathonu).
+  - Do panelu chmury loguje się tylko autor: konto zarejestrowane na autora, logowanie z drugim składnikiem (aplikacja uwierzytelniająca). Przed wysłaniem gry hasło konta zostaje zmienione, a inne osoby korzystające wcześniej z konta dostają osobne logowanie bez dostępu do projektu badania.
+  - Zapora chmury (grupa zabezpieczeń): ruch przychodzący tylko na porty TCP 22 (SSH) i 443 (HTTPS), z dowolnego adresu; ruch wychodzący bez ograniczeń.
+  - SSH wyłącznie z kluczem Ed25519 zabezpieczonym hasłem; logowanie hasłem wyłączone, `root` tylko kluczem (sprawdzone poleceniem `sshd -T`). Praca na serwerze jako użytkownik `eouser` z `sudo`, należący do grupy `docker`.
+  - Automatyczne instalowanie poprawek bezpieczeństwa Ubuntu (`unattended-upgrades`, włączone ręcznie, bo w obrazie dostawcy było wyłączone). Docker Engine z oficjalnego repozytorium Dockera (wersja 29.10.2; wymaganie D23: co najmniej 28.3.3), aktualizowany ręcznie.
+  - API łączy się z bazą jako rola `telemetry_api` z uprawnieniami: `CONNECT` do bazy, `USAGE` na schemacie `public`, `INSERT` na `raw_events` i `SELECT` tylko kolumny `event_id` (D23, D28). Hasła ról bazy są losowe, inne niż lokalne, generowane bezpośrednio do pliku `.env` na serwerze (prawa odczytu tylko dla właściciela) i nigdzie poza nim nie zapisywane.
+- **Uzasadnienie:**
+  - Dane pozostają w Polsce, u dostawcy z UE (D5); kredyty pokrywają koszt całego badania. Osobny projekt oddziela maszynę, sieć i zaporę od innych projektów na tym samym koncie.
+  - Panel chmury daje pełną kontrolę nad maszyną i jej dyskiem (usunięcie, kopia dysku, zmiana zapory), więc dostęp do niego musi mieć tylko administrator danych; zabezpieczenia na samej maszynie nie chronią przed kimś zalogowanym do panelu (RODO, art. 32).
+  - Zapora działa poza maszyną, niezależnie od jej konfiguracji: port otwarty przez pomyłkę na maszynie nie jest dostępny z internetu. Port 80 nie jest potrzebny (certyfikat pobierany przez port 443), a port bazy nigdy nie jest otwierany (D23).
+  - SSH jest dostępny z dowolnego adresu, bo adres autora się zmienia (także w czasie wyjazdu); przy logowaniu wyłącznie kluczem zgadywanie haseł przez boty nic nie daje.
+  - Badanie trwa także wtedy, gdy autor nie może reagować, więc poprawki bezpieczeństwa systemu instalują się bez jego udziału.
+  - Przy błędzie w API lub w jego zależnościach rola `telemetry_api` pozwala najwyżej dopisać zdarzenia, co i tak może zrobić każdy przez API (D4); nie pozwala odczytać danych graczy, usunąć wierszy ani zmienić tabel (sprawdzone na serwerze).
+  - Hasła generowane prosto do pliku nie pojawiają się na ekranie, w historii poleceń ani w innych miejscach; administrator wchodzi do bazy poleceniem `docker compose exec`, bez hasła (D23).
+- **Wady przyjętego rozwiązania:**
+  - Dysk maszyny nie jest osobnym wolumenem: usunięcie maszyny usuwa dane. Chronią przed tym kopie zapasowe bazy (do przygotowania przed wysłaniem gry).
+  - Port 22 jest otwarty dla całego internetu, więc usługę SSH widzą boty; chroni ją wyłącznie logowanie kluczem.
+  - Automatyczne poprawki nie restartują maszyny (poprawki jądra działają po ręcznym restarcie), a Docker wymaga ręcznej aktualizacji.
+  - Rola `telemetry_api` może policzyć wiersze i odczytać `event_id` (losowe identyfikatory zdarzeń, bez powiązania z graczem); to skutek uprawnienia wymaganego przez `ON CONFLICT` (D28).
+  - Jedna maszyna u jednego dostawcy, bez rezerwy: przy awarii API jest niedostępne do czasu naprawy; krótkie przerwy łagodzi ponawianie w grze (D34).
+- **Rozważane alternatywy:**
+  - serwer VPS u innego dostawcy na osobnym koncie autora, np. OVHcloud (serwer w Polsce, codzienna kopia zapasowa w cenie) (odrzucone: dodatkowy koszt; po rozdzieleniu dostępu konto CloudFerro spełnia te same wymagania);
+  - projekt współdzielony na koncie używanym przez kilka osób (odrzucone: inne osoby miałyby dostęp do maszyny i jej dysku, a więc do danych uczestników);
+  - SSH dostępny tylko z adresu autora (odrzucone: zmienny adres i wyjazd autora groziłyby utratą dostępu);
+  - gotowa grupa zabezpieczeń dostawcy `allow_ping_ssh_icmp_rdp` (odrzucone: otwiera także port RDP 3389, zbędny na serwerze z Linuksem);
+  - dysk jako osobny wolumen (odrzucone na razie: więcej konfiguracji; chroni przed usunięciem maszyny, ale nie zastępuje kopii zapasowych);
+  - API łączące się z bazą jako administrator (odrzucone: D23).
+- **Źródła:** CloudFerro – tworzenie maszyny z Linuksem w Horizon (https://docs.cloudferro.com/en/latest/cloud/How-to-create-a-Linux-VM-and-access-it-from-Windows-desktop-on-CloudFerro-Cloud.html); CloudFerro – sieć z routerem w Horizon (https://docs.cloudferro.com/en/latest/networking/How-to-create-a-network-with-router-in-Horizon-Dashboard-on-CloudFerro-Cloud.html); Docker – instalacja Docker Engine na Ubuntu (https://docs.docker.com/engine/install/ubuntu/); PostgreSQL 18 – GRANT (https://www.postgresql.org/docs/18/sql-grant.html); Rozporządzenie (UE) 2016/679 (RODO), art. 32.
+- **Status:** przyjęte (sprawdzone na serwerze 20.12.2026: SSH tylko z kluczem, automatyczne poprawki, zapis i duplikat przez API, brak odczytu danych graczy przez rolę API, automatyczny start po restarcie maszyny; zmiana hasła konta i osobne logowanie innych osób – przed wysłaniem gry)
+
 ---
 
 ## Do ustalenia
@@ -422,16 +491,16 @@ Jedyna wersja dziennika znajduje się w repozytorium systemu: `docs/decyzje.md`.
 - [x] Rekrutacja testerów: znajomi i Discord koła naukowego AGH Code Industry; zgoda administratorów koła na post; klauzula informacyjna dostępna przed pobraniem gry; koło jako grupa o ponadprzeciętnym doświadczeniu – opisać jako cechę próby – ostatecznie tylko znajomi i osoby przez nich polecone, bez Discorda koła (D33)
 - [ ] Notatki z rozdz. 2 i 10 książki Game Analytics (później)
 - [ ] Technologia dashboardu
-- [ ] Hosting backendu na czas zbierania danych od testerów – kandydat: maszyna wirtualna w CloudFerro z docker compose (dane w UE, posiadane kredyty; sprawdzić ich ważność); zasady dostępu do bazy w D23
-- [ ] Serwer: port bazy na `127.0.0.1` (dostęp przez tunel SSH) czy bez publikowania portu; kopie zapasowe bazy (D23)
-- [ ] Osobna rola bazy dla API bez uprawnień superużytkownika – przed `v1.0-badanie` (D23); potrzebne prawa: `INSERT` na `raw_events` i `SELECT` na kolumnie `event_id` (wymaga tego `ON CONFLICT`, D28)
-- [ ] Zabezpieczenia API na serwerze: limit liczby żądań (D4) i rozmiaru żądania; wyłączenie zapisu adresów IP w logach uvicorna i serwera pośredniczącego (D5) oraz konfiguracja logów aplikacji; opcjonalny token w buildzie (odsiewa przypadkowy ruch, ale nie jest zabezpieczeniem, D4), np. osobny dla każdego kanału rekrutacji; wyłączenie API po badaniu
+- [x] Hosting backendu na czas zbierania danych od testerów – kandydat: maszyna wirtualna w CloudFerro z docker compose (dane w UE, posiadane kredyty; sprawdzić ich ważność); zasady dostępu do bazy w D23 – CloudFerro, region WAW4-1, osobny projekt tylko dla badania (D36)
+- [ ] Serwer: port bazy na `127.0.0.1` (dostęp przez tunel SSH) czy bez publikowania portu; kopie zapasowe bazy (D23) – port bazy także na serwerze tylko na `127.0.0.1` (D35); kopie zapasowe – przed wysłaniem gry
+- [x] Osobna rola bazy dla API bez uprawnień superużytkownika – przed `v1.0-badanie` (D23); potrzebne prawa: `INSERT` na `raw_events` i `SELECT` na kolumnie `event_id` (wymaga tego `ON CONFLICT`, D28) – rola `telemetry_api` (D36)
+- [ ] Zabezpieczenia API na serwerze: limit liczby żądań (D4) i rozmiaru żądania; wyłączenie zapisu adresów IP w logach uvicorna i serwera pośredniczącego (D5) oraz konfiguracja logów aplikacji; opcjonalny token w buildzie (odsiewa przypadkowy ruch, ale nie jest zabezpieczeniem, D4), np. osobny dla każdego kanału rekrutacji; wyłączenie API po badaniu – uvicorn bez dziennika żądań (D35); pozostałe razem z serwerem pośredniczącym
 - [ ] Kontrola wiarygodności zdarzeń w ETL (pozycje poza poziomem, czas spoza okresu badania, nieznana wersja gry, nienaturalna liczba zdarzeń) – oznaczanie podejrzanych sesji bez zmian w `raw_events` (D27); codzienny podgląd liczby zdarzeń w trakcie badania
 - [ ] Model zagrożeń jako fragment pracy: kto i jak może wysyłać fałszywe dane, co jest chronione, czego świadomie nie chronimy (D4)
 - [ ] Administrator danych w badaniu (ja czy AGH) i klauzula informacyjna dla testerów – z promotorem, ewentualnie z Inspektorem Ochrony Danych AGH (D5)
 - [ ] Jak tester może poznać swój identyfikator (`player_id`), żeby zażądać usunięcia swoich danych (RODO, art. 17) – razem z klauzulą (D5, D27); identyfikator jest zapisany w pliku `user://telemetry.cfg` na komputerze testera (D30)
 - [ ] Narzędzie do bibliografii (wstępnie Mendeley)
-- [ ] Zamrożenie wszystkich zależności, także pośrednich (lock file), przed `v1.0-badanie` (D11). Generowane pod Linuksa (obraz Dockera), bo zestaw pakietów różni się między Windows a Linuksem (np. `uvloop`, `colorama`).
+- [x] Zamrożenie wszystkich zależności, także pośrednich (lock file), przed `v1.0-badanie` (D11). Generowane pod Linuksa (obraz Dockera), bo zestaw pakietów różni się między Windows a Linuksem (np. `uvloop`, `colorama`). – `requirements.lock` (D35)
 - [x] Endpoint gotowości (readiness) sprawdzający bazę – `GET /ready` (D17, D24)
 - [ ] Sposób oznaczania kodu tworzonego z AI w repozytorium (Komunikat 3/2026, pkt 6) – na razie prywatny dziennik poza repo; do omówienia z promotorem
 - [x] Klient w Godot (`Telemetry.gd`): identyfikatory, czas zdarzeń i konfiguracja (D30), wysyłanie z kolejką i ponawianiem (D31)
