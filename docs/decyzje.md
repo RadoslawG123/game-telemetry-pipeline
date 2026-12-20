@@ -263,7 +263,7 @@ Jedyna wersja dziennika znajduje się w repozytorium systemu: `docs/decyzje.md`.
 - **Znane ograniczenia (do kroku 4b i etapu serwera):** Kolejka jest tylko w pamięci, więc niewysłane zdarzenia giną przy zamknięciu gry (GameAnalytics zaleca lokalny zapis zdarzeń z kolejki). Ponawianie trwa bez końca co stałe 5 s, bez rosnącego opóźnienia, z ostrzeżeniem w logu przy każdej próbie. Brak limitu długości kolejki. Kody 429 (limit żądań, D4) oraz 502 i 504 (serwer pośredniczący przy niedziałającym API) są dziś traktowane jak błędy ostateczne i muszą trafić do kodów ponawianych. Build nie ma daty końca badania: po wyłączeniu API stare buildy ponawiałyby bez końca, a po zmianie właściciela adresu wysyłałyby dane do obcej osoby (D5).
 - **Rozważane alternatywy:** wysyłanie bez kolejki lub kilkoma węzłami `HTTPRequest` naraz (odrzucone: brak gwarancji kolejności, D20); usuwanie zdarzenia z kolejki w chwili wysłania (odrzucone: nie da się ponowić); ponawianie każdego błędu (odrzucone: blokada kolejki przy 422 i 500); limit prób na zdarzenie (odłożone: przy dłuższej awarii gubiłby dane; do rozważenia w kroku 4b); brak ponawiania (wersja pośrednia 4a-3a; odrzucone: krótka awaria serwera oznaczałaby utratę danych, D9).
 - **Źródła:** dokumentacja Godot 4.4: `HTTPRequest` (https://docs.godotengine.org/en/4.4/classes/class_httprequest.html), `Timer` (https://docs.godotengine.org/en/4.4/classes/class_timer.html), pauza i tryby przetwarzania (https://docs.godotengine.org/en/4.4/tutorials/scripting/pausing_games.html); GameAnalytics – zalecenia dla SDK, m.in. lokalne przechowywanie kolejki zdarzeń (https://docs.gameanalytics.com/event-tracking-and-integrations/sdks-and-collection-api/api/event-types/); idempotentność po stronie serwera – źródła w D28.
-- **Status:** przyjęte (ograniczenia do usunięcia przed `v1.0-badanie`)
+- **Status:** przyjęte (ponawianie 408, 429, 502 i 504 oraz rosnące opóźnienie – D34; kolejka tylko w pamięci i brak limitu jej długości pozostają jako świadome ograniczenia – D34; data końca badania – osobna decyzja)
 
 ## D32. Ostateczny model zdarzeń: typy zdarzeń, pola i numer zdarzenia w sesji
 
@@ -372,6 +372,37 @@ Jedyna wersja dziennika znajduje się w repozytorium systemu: `docs/decyzje.md`.
 - **Źródła:** Rozporządzenie Parlamentu Europejskiego i Rady (UE) 2016/679 (RODO), art. 2 ust. 2 lit. c.
 - **Status:** przyjęte (klauzula informacyjna i potwierdzenie zgody – do przygotowania)
 
+## D34. Ponawianie wysyłki zdarzeń z gry: kody chwilowych błędów, rosnące opóźnienie, kolejka tylko w pamięci
+
+- **Decyzja:**
+  - Klient ponawia wysłanie zdarzenia przy braku odpowiedzi oraz przy kodach 408, 429, 502, 503 i 504 (stała `RETRY_CODES` w `Telemetry.gd`). Pozostałe kody spoza 2xx, w tym 500, są ostateczne (D28).
+  - Opóźnienie przed ponowieniem rośnie dwukrotnie po każdej nieudanej próbie: 5, 10, 20, 30 s, dalej co 30 s (górny limit). Po pierwszej ostatecznej odpowiedzi wraca do 5 s. Liczba prób w czasie działania gry nie jest ograniczona.
+  - Kolejka zostaje tylko w pamięci: bez zapisu na dysk, bez limitu długości i bez czekania na wysłanie zaległych zdarzeń przy zamykaniu gry.
+  - Ponawianie przez stare buildy po zakończeniu badania rozwiązuje osobna decyzja o dacie końca badania.
+- **Uzasadnienie:**
+  - Na serwerze przed API działa serwer pośredniczący (etap wdrożenia). Gdy API się restartuje albo nie odpowiada na czas, serwer pośredniczący odpowiada 502 lub 504. Dotąd takie zdarzenia były usuwane jako odrzucone (D31), więc krótka przerwa w pracy API oznaczała utratę danych.
+  - 429 oznacza przekroczenie limitu żądań (D4), np. gdy po przerwie gra wysyła zaległe zdarzenia jedno za drugim. 408 i 503 według RFC 9110 również opisują sytuacje przejściowe.
+  - 500 pozostaje ostateczny, bo oznacza błąd w kodzie API (D28). Zdarzenie, którego API nie umie zapisać, stałoby na początku kolejki do końca sesji, a wszystkie późniejsze zdarzenia by przepadły.
+  - Rosnące opóźnienie zmniejsza liczbę żądań i ostrzeżeń w logu gry przy dłuższej awarii i nie dokłada obciążenia serwerowi, który ma problem. Biblioteki klienckie Google Cloud również podwajają opóźnienie i ograniczają je z góry (zwykle do 30–64 s).
+  - Górny limit jest krótki (30 s), bo kolejka jest tylko w pamięci: po powrocie serwera zaległe zdarzenia są wysyłane najpóźniej po 30 s, więc zamknięcie gry w tym czasie traci mniej danych. Przy 20–30 uczestnikach (D33) ok. 120 prób na godzinę awarii na gracza nie obciąża serwera.
+  - Kolejka tylko w pamięci to świadome ograniczenie zakresu z powodu harmonogramu (D9). Zapis na dysk uratowałby tylko zdarzenia z sesji zakończonych w czasie awarii i tylko wtedy, gdy ten sam gracz uruchomi grę ponownie; dla uczestników grających raz nic nie zmienia. Większą część strat ogranicza skrócenie awarii po stronie serwera (automatyczny restart kontenerów, powiadomienia o niedostępności – etap wdrożenia).
+- **Wady przyjętego rozwiązania:**
+  - Zdarzenia z kolejki giną, gdy gracz zamknie grę w czasie awarii serwera albo bez internetu (wszystkie zdarzenia od początku awarii) lub tuż po zdarzeniu (zdarzenie w drodze, np. `level_exited` tuż przed wyjściem z gry). Utrata w środku sesji jest widoczna jako luka w `seq` (D32), utrata zdarzeń z końca sesji – nie. Okresy niedostępności serwera, w których mogły ginąć dane, zostaną opisane przy ocenie jakości danych.
+  - Po powrocie serwera wysłanie zaległych zdarzeń opóźnia się najwyżej o 30 s.
+- **Rozważane alternatywy:**
+  - ponawianie wszystkich kodów 5xx i 429, jak w większości bibliotek Google Cloud (odrzucone: ponawianie 500 blokuje kolejkę, D28);
+  - ponawianie wszystkiego poza 2xx i 422 (odrzucone: np. 404 przy błędnym adresie albo 413 blokuje kolejkę na stałe);
+  - stałe opóźnienie 5 s, jak dotąd (zaleta: po powrocie serwera zaległe zdarzenia są wysyłane najpóźniej po 5 s, więc zamknięcie gry w tym czasie traci mniej danych; odrzucone: przy dłuższej awarii ok. 720 prób i ostrzeżeń w logu gry na godzinę na gracza, a różnica w stratach jest niewielka – najwyżej 25 s dłuższe oczekiwanie po powrocie serwera);
+  - górny limit 60 s (odrzucone: dłuższe oczekiwanie po powrocie serwera przy kolejce tylko w pamięci, bez istotnej korzyści przy kilkudziesięciu graczach);
+  - losowy rozrzut opóźnień (jitter), przydatny, gdy wielu klientów ponawia jednocześnie (odrzucone: przy 20–30 graczach jednoczesne ponowienia są rzadkie, a losowe odstępy utrudniają test);
+  - uwzględnianie nagłówka `Retry-After` z odpowiedzi 429 i 503 (odrzucone: nagłówek jest opcjonalny i ma dwa formaty – liczbę sekund albo datę; konfiguracja serwera pośredniczącego jest pod kontrolą autora, a rosnące opóźnienie wystarcza);
+  - zapis kolejki na dysk i wysłanie zaległych zdarzeń przy następnym uruchomieniu, jak w Unity Analytics (do 5 MB) i zgodnie z zaleceniem GameAnalytics (trwała baza, np. SQLite) (odrzucone: kilka godzin pracy z testami przed wysyłką gry, korzyść tylko dla graczy uruchamiających grę ponownie);
+  - czekanie przy zamykaniu gry na wysłanie kolejki (odrzucone: zmiana obsługi zamykania okna w menu – `auto_accept_quit` w `main_menu.gd` – i ryzyko błędu w grze tuż przed wysyłką; między wyjściem z poziomu a zamknięciem gry mija zwykle więcej czasu niż jedno żądanie);
+  - limit długości kolejki (odrzucone: sesja to ok. 130–300 zdarzeń, a nawet kilka tysięcy zajmuje poniżej 1 MB pamięci);
+  - limit prób na zdarzenie (odrzucone: przy dłuższej awarii gubiłby dane).
+- **Źródła:** RFC 9110 – HTTP Semantics, sekcje 15.5.9 (408), 15.6.3–15.6.5 (502, 503, 504), 10.2.3 (`Retry-After`) (https://www.rfc-editor.org/rfc/rfc9110.html); RFC 6585, sekcja 4 – 429 Too Many Requests (https://www.rfc-editor.org/rfc/rfc6585.html); Brooker M.: Timeouts, retries, and backoff with jitter, Amazon Builders' Library (https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/); Google Cloud Storage – Retry strategy (https://cloud.google.com/storage/docs/retry-strategy); Unity Analytics – zachowanie SDK (https://docs.unity.com/en-us/analytics/sdks-and-apis/sdk-behaviour); GameAnalytics – zalecenia dla SDK (https://docs.gameanalytics.com/event-tracking-and-integrations/sdks-and-collection-api/api/event-types/); dokumentacja Godot 4.4 – `Timer` (https://docs.godotengine.org/en/4.4/classes/class_timer.html).
+- **Status:** przyjęte (sprawdzone testem z serwerem testowym zwracającym kolejno 502, 429, 202, 500 i 503 oraz testem z wyłączonym API)
+
 ---
 
 ## Do ustalenia
@@ -404,7 +435,7 @@ Jedyna wersja dziennika znajduje się w repozytorium systemu: `docs/decyzje.md`.
 - [x] Endpoint gotowości (readiness) sprawdzający bazę – `GET /ready` (D17, D24)
 - [ ] Sposób oznaczania kodu tworzonego z AI w repozytorium (Komunikat 3/2026, pkt 6) – na razie prywatny dziennik poza repo; do omówienia z promotorem
 - [x] Klient w Godot (`Telemetry.gd`): identyfikatory, czas zdarzeń i konfiguracja (D30), wysyłanie z kolejką i ponawianiem (D31)
-- [ ] Niezawodność klienta przed `v1.0-badanie` (krok 4b, D31): zapis niewysłanych zdarzeń na dysk z limitem rozmiaru i wieku, wysłanie zaległych przy zamykaniu gry, rosnące opóźnienie ponawiania z górnym limitem, ponawianie także przy 429, 502 i 504, limit długości kolejki, mniej komunikatów w logu (ostrzeżenie przy pierwszej porażce i przy powrocie połączenia)
+- [x] Niezawodność klienta przed `v1.0-badanie` (krok 4b, D31): zapis niewysłanych zdarzeń na dysk z limitem rozmiaru i wieku, wysłanie zaległych przy zamykaniu gry, rosnące opóźnienie ponawiania z górnym limitem, ponawianie także przy 429, 502 i 504, limit długości kolejki, mniej komunikatów w logu (ostrzeżenie przy pierwszej porażce i przy powrocie połączenia) – zakres ograniczony: ponawianie 408, 429, 502, 503 i 504 oraz rosnące opóźnienie z limitem 30 s; bez zapisu na dysk, limitu kolejki, czekania przy zamykaniu gry i zmian w logach (D34)
 - [ ] Build dla testerów w ustawieniach projektu (D30): włączona telemetria i adres serwera tylko w eksporcie badawczym (feature tags); na `master` repo gry telemetria włączona tylko w buildach debug (D2, D30)
 - [ ] Scenariusz testowy gry przed `v1.0-badanie`: każdy typ zdarzenia i każda wartość `cause` przyjęte przez API (D32)
 - [ ] Data końca badania wpisana w build `v1.0-badanie` (po niej telemetria się wyłącza) i nieoddawanie domeny API przez jakiś czas po badaniu, żeby stare buildy nie wysyłały danych do obcej osoby – razem z klauzulą (D5, D31)
