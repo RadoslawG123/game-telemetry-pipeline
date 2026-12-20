@@ -1,0 +1,62 @@
+# Server part of the stack, added on top of compose.yaml: the API, the migration
+# job, automatic restarts and size limits for logs. Used only on the server, where
+# .env contains COMPOSE_FILE=compose.yaml:compose.server.yaml, so plain
+# "docker compose ..." commands read both files. Locally only compose.yaml is used.
+
+# Log settings shared by all services: Docker keeps at most 3 files of 10 MB
+# per container, so logs cannot fill the server's disk during the study.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  db:
+    # Start again after a crash and after a restart of the server,
+    # unless stopped by hand ("docker compose stop").
+    restart: unless-stopped
+    logging: *logging
+
+  api:
+    # Built from the Dockerfile in this repository ("docker compose build").
+    build: .
+    image: game-telemetry-pipeline-api
+    environment:
+      # The API connects as its own database role with minimal rights (D23),
+      # not as the administrator from POSTGRES_USER. config.py reads POSTGRES_*.
+      POSTGRES_USER: "${API_DB_USER:?Set API_DB_USER in .env (see .env.example)}"
+      POSTGRES_PASSWORD: "${API_DB_PASSWORD:?Set API_DB_PASSWORD in .env (see .env.example)}"
+      POSTGRES_DB: "${POSTGRES_DB:?Set POSTGRES_DB in .env (see .env.example)}"
+      # "db" is the name of the database service inside the Compose network.
+      POSTGRES_HOST: db
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      # Only for checks on the server itself, e.g. "curl 127.0.0.1:8000/ready" over SSH.
+      # From the Internet the API is reached only through the reverse proxy.
+      - "127.0.0.1:8000:8000"
+    restart: unless-stopped
+    logging: *logging
+
+  migrate:
+    # One-off job that applies the database migrations as the administrator
+    # (creating tables needs more rights than the API role has):
+    #   docker compose build
+    #   docker compose run --rm migrate
+    image: game-telemetry-pipeline-api
+    # The image is built by the "api" service; never look for it on Docker Hub.
+    pull_policy: never
+    environment:
+      POSTGRES_USER: "${POSTGRES_USER:?Set POSTGRES_USER in .env (see .env.example)}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env (see .env.example)}"
+      POSTGRES_DB: "${POSTGRES_DB:?Set POSTGRES_DB in .env (see .env.example)}"
+      POSTGRES_HOST: db
+    command: ["alembic", "upgrade", "head"]
+    depends_on:
+      db:
+        condition: service_healthy
+    # Never started by "docker compose up", only by "docker compose run".
+    profiles: ["tools"]
+    logging: *logging

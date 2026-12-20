@@ -1,0 +1,13 @@
+# Files that are never sent to Docker when the API image is built.
+# .env holds the passwords: it must never end up in an image.
+.env
+.git
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+data/
+output/
+tests/
+docs/
