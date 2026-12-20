@@ -271,7 +271,8 @@ Jedyna wersja dziennika znajduje się w repozytorium systemu: `docs/decyzje.md`.
   - `segment` to numer ostatniego aktywowanego checkpointu (1–7, 0 przed pierwszym), czyli `SaverLoader.last_checkpoint`. Numery checkpointów i monet pochodzą z nazw węzłów (`CheckpointN`, `CoinN`); moneta N leży w odcinku N.
   - Koperta (D18) dostaje pole `seq`: numer kolejny zdarzenia w sesji, od 1, nadawany w `Telemetry.track()` razem z resztą koperty (D30), więc ponowienie wysyła ten sam numer (D31). W bazie to osobna kolumna `raw_events` (D27), dodana migracją: istniejące wiersze (wyłącznie lokalne dane deweloperskie) dostały `seq` = 0, czyli „bez numeru”, a wartość domyślna jest usuwana w tej samej migracji, więc każde nowe zdarzenie musi mieć własny numer.
   - `schema_version` = 2, bo zmiana jest niekompatybilna; API przyjmuje tylko wersję 2.
-  - `heartbeat` jest wysyłany co 15 s przez `Timer` w scenie poziomu, od wejścia do poziomu do jego ukończenia. Pauza go zatrzymuje, w menu nie działa.
+  - `heartbeat` jest wysyłany co 15 s przez `Timer` w poziomie (tworzony w `game.gd`), od wejścia do poziomu do jego ukończenia. Pauza go zatrzymuje, w menu nie działa.
+  - Po ukończeniu poziomu gra nie wysyła `game_paused`, `game_resumed` ani `level_exited`, choć pauza na ekranie końcowym działa. Ostatnim zdarzeniem ukończonego przejścia jest `level_completed`.
   - Gra nie wysyła zdarzenia końca sesji. Koniec sesji to czas jej ostatniego zdarzenia (wyznacza ETL).
   - `coin_secured` i `coin_lost` powstają tylko z niepustą listą monet.
   - Koniec poziomu ma w `coin_secured` numer 8 (stała `LEVEL_END` w `events.py`, jeden po ostatnim checkpoincie); ósmego checkpointu w scenie nie ma.
@@ -298,6 +299,7 @@ Jedyna wersja dziennika znajduje się w repozytorium systemu: `docs/decyzje.md`.
   - Zdarzenie zamknięcia gry może nie dotrzeć (Unity Analytics). W tej grze nie dotarłoby prawie nigdy: Exit w menu kończy program, zanim zdarzenie zostanie wysłane (wysyłanie trwa kolejne klatki, D31), a zamknięcie okna w menu nie wywołuje kodu gry. Dlatego koniec sesji wyznacza ETL, a `heartbeat` daje go z dokładnością do 15 s, także po awarii. Sesje i ich długość są podstawą analizy rezygnacji (Hadiji i in.). Opuszczenie poziomu zapisuje `level_exited`.
   - Odstęp 15 s to kompromis między dokładnością a liczbą żądań (4 na minutę na gracza, por. D20).
   - W pauzie `heartbeat` dawałby tylko wiersze z czasu, gdy nikt nie gra. Granice pauzy wyznaczają `game_paused` i `game_resumed` albo `level_exited`, a `Timer` w poziomie zatrzymuje się w pauzie sam. Bez sygnału w pauzie potrzebne jest `game_resumed`, bo inaczej koniec pauzy byłby znany dopiero z następnego zdarzenia.
+  - Pauza i wyjście z ekranu końcowego nie są ani grą, ani rezygnacją: `level_exited` po `level_completed` trafiłoby do analizy punktów rezygnacji, a `game_paused` przesuwałoby koniec sesji wyznaczany przez ETL.
   - Zdarzenia z tej samej klatki (np. `player_died` i `coin_lost`) mają ten sam `occurred_at` (D30). `seq` daje pewną kolejność niezależnie od sposobu wysyłania, a luki w numeracji pokazują zdarzenia utracone lub odrzucone (422). Podobny indeks zdarzenia w sesji ma Snowplow. `seq` jest kolumną, bo jak reszta koperty służy do sortowania i łączenia zdarzeń sesji (D27).
   - Według SchemaVer (Snowplow) zmiana niekompatybilna wymaga nowej wersji schematu. Wersja 2 oddziela też stare zdarzenia deweloperskie w bazie lokalnej.
   - Monety są osobnymi zdarzeniami, choć GameAnalytics zaleca agregowanie częstych zdarzeń waluty: tu są tylko 7 monet. Analiza potrzebuje kolejności zebrania, utraty i zabezpieczenia względem śmierci, a agregat na końcu poziomu pominąłby graczy, którzy go nie ukończą.
@@ -313,6 +315,7 @@ Jedyna wersja dziennika znajduje się w repozytorium systemu: `docs/decyzje.md`.
   - Wartości z `level_completed` pochodzą od gry, więc mogą być sfałszowane (D4).
 - **Uwaga:**
   - Przed `v1.0-badanie` zamrażane są też rozmieszczenie checkpointów i monet (jedna na odcinek) oraz nazwy przeszkód (D3).
+  - Checkpoint 1 stoi w miejscu startu gracza, więc nowa gra wysyła `checkpoint_reached` 1 zaraz po `level_started`. `segment` 0 trwa jedną klatkę i praktycznie nie występuje w danych, a lejek progresji zaczyna się od checkpointu 1.
   - Zakresy sprawdza Pydantic (D4): `segment` 0–7, checkpointy i monety 1–7 (w `coin_secured` 1–8), listy monet 1–7 elementów, `obstacle` 1–64 znaki, `seq` oraz liczniki w `level_completed` do maksimum typu `integer` w PostgreSQL (`seq` jest kolumną tego typu, a liczniki ETL rzutuje na ten typ; zbyt duża wartość daje 422 zamiast 500).
   - API nie sprawdza zgodności `obstacle` z `cause`, `coin` z `segment` ani powtórzeń na listach monet – to kontrola wiarygodności w ETL.
   - Odrzucone zdarzenie jest tracone (D9), więc scenariusz testowy gry przed `v1.0-badanie` obejmuje każdy typ zdarzenia i każdą wartość `cause`. Odrzucenia w trakcie badania widać jako luki w `seq`.
