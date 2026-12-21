@@ -1,0 +1,40 @@
+# Routing and limits of the reverse proxy. Traefik is started by
+# compose.server.yaml and reads this file from the mounted ./traefik folder.
+
+http:
+  routers:
+    api:
+      # Only these three addresses are available from the Internet. Everything else,
+      # e.g. /docs or a request to the bare IP address, gets 404 from Traefik.
+      rule: "Host(`api.escapefromthefactory.pl`) && (Path(`/events`) || Path(`/ready`) || Path(`/health`))"
+      entryPoints: ["websecure"]
+      middlewares: ["limit-rate", "limit-size"]
+      service: api
+      tls:
+        # Certificate from Let's Encrypt, obtained and renewed automatically.
+        certResolver: letsencrypt
+
+  middlewares:
+    limit-rate:
+      # Limit per client IP address, kept only in memory. Above it Traefik answers 429
+      # and the game retries later (D34), so no event is lost. One player never reaches
+      # the limit: the game waits for each response before sending the next event.
+      # The burst helps when several players share one address (e.g. the same Wi-Fi)
+      # and send events queued during a break in the connection.
+      rateLimit:
+        average: 20
+        period: 1s
+        burst: 200
+
+    limit-size:
+      # The largest valid event has less than 1 KB. Larger requests get 413
+      # and never reach the API.
+      buffering:
+        maxRequestBodyBytes: 10240
+
+  services:
+    api:
+      loadBalancer:
+        servers:
+          # "api" is the name of the API service inside the Compose network.
+          - url: "http://api:8000"

@@ -1,7 +1,8 @@
-# Server part of the stack, added on top of compose.yaml: the API, the migration
-# job, automatic restarts and size limits for logs. Used only on the server, where
-# .env contains COMPOSE_FILE=compose.yaml:compose.server.yaml, so plain
-# "docker compose ..." commands read both files. Locally only compose.yaml is used.
+# Server part of the stack, added on top of compose.yaml: the reverse proxy (HTTPS),
+# the API, the migration job, automatic restarts and size limits for logs.
+# Used only on the server, where .env contains
+# COMPOSE_FILE=compose.yaml:compose.server.yaml, so plain "docker compose ..."
+# commands read both files. Locally only compose.yaml is used.
 
 # Log settings shared by all services: Docker keeps at most 3 files of 10 MB
 # per container, so logs cannot fill the server's disk during the study.
@@ -40,6 +41,36 @@ services:
     restart: unless-stopped
     logging: *logging
 
+  traefik:
+    # Reverse proxy: the only service reachable from the Internet. It handles HTTPS
+    # and the limits, and passes correct requests to the API (see traefik/dynamic.yaml).
+    image: traefik:v3.8.3
+    command:
+      # HTTPS only. Port 80 stays closed: Let's Encrypt checks the domain through 443.
+      - "--entrypoints.websecure.address=:443"
+      # Routing comes from files, so Traefik needs no access to the Docker socket,
+      # which would give it control over the whole server.
+      - "--providers.file.directory=/etc/traefik/dynamic"
+      - "--certificatesresolvers.letsencrypt.acme.tlschallenge=true"
+      - "--certificatesresolvers.letsencrypt.acme.email=${ACME_EMAIL:?Set ACME_EMAIL in .env (see .env.example)}"
+      - "--certificatesresolvers.letsencrypt.acme.storage=/acme/acme.json"
+      - "--certificatesresolvers.letsencrypt.acme.caserver=${ACME_CA_SERVER:-https://acme-v02.api.letsencrypt.org/directory}"
+      # Errors only: at the DEBUG level Traefik logs IP addresses of the players (D5).
+      # The access log, which also contains them, is off by default and stays off.
+      - "--log.level=ERROR"
+      - "--global.checknewversion=false"
+    ports:
+      - "443:443"
+    volumes:
+      - ./traefik:/etc/traefik/dynamic:ro
+      # The certificate and its private key; must survive a new container, because
+      # Let's Encrypt limits how many certificates it issues per week.
+      - acme:/acme
+    depends_on:
+      - api
+    restart: unless-stopped
+    logging: *logging
+
   migrate:
     # One-off job that applies the database migrations as the administrator
     # (creating tables needs more rights than the API role has):
@@ -60,3 +91,6 @@ services:
     # Never started by "docker compose up", only by "docker compose run".
     profiles: ["tools"]
     logging: *logging
+
+volumes:
+  acme:
