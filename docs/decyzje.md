@@ -46,7 +46,7 @@ Jedyna wersja dziennika znajduje się w repozytorium systemu: `docs/decyzje.md`.
 
 - **Decyzja:** Pseudonimizacja graczy przez losowy UUID generowany po stronie klienta, minimalizacja danych (bez zapisywania adresów IP i zbędnych informacji), klauzula informacyjna lub zgoda dla testerów.
 - **Uzasadnienie:** UUID to pseudonimizacja, nie anonimizacja. Dane spseudonimizowane nadal mogą być danymi osobowymi w rozumieniu RODO. Do konsultacji z promotorem.
-- **Status:** przyjęte (klauzula do przygotowania)
+- **Status:** przyjęte (administrator danych, zgody i klauzula – D38)
 
 ## D6. Przetwarzanie wsadowe / near-real-time zamiast streamingu
 
@@ -353,7 +353,7 @@ Jedyna wersja dziennika znajduje się w repozytorium systemu: `docs/decyzje.md`.
 
 ## D33. Zakres badania: znajomi autora i osoby przez nich polecone
 
-- **Decyzja:** Build `v1.0-badanie` trafia wyłącznie do znajomych autora oraz osób, które znajomi polecą. Każdy uczestnik dostaje grę bezpośrednio od autora, razem z klauzulą informacyjną, i potwierdza zgodę na udział przed pobraniem gry; potwierdzenia (wiadomości w komunikatorze) są przechowywane osobno i nie są łączone z identyfikatorami graczy ani danymi z gry. Gra nie jest udostępniana publicznie (internet, serwer Discord koła naukowego), a uczestnicy nie przekazują jej dalej, tylko polecają kolejne osoby autorowi.
+- **Decyzja:** Build `v1.0-badanie` trafia wyłącznie do znajomych autora oraz osób, które znajomi polecą. Każdy uczestnik dostaje grę bezpośrednio od autora, razem z klauzulą informacyjną, i przed pobraniem gry potwierdza zgodę na udział i na przetwarzanie danych (dwa osobne oświadczenia, D38); potwierdzenia (wiadomości w komunikatorze) są przechowywane osobno i nie są łączone z identyfikatorami graczy ani danymi z gry. Gra nie jest udostępniana publicznie (internet, serwer Discord koła naukowego), a uczestnicy nie przekazują jej dalej, tylko polecają kolejne osoby autorowi.
 - **Uzasadnienie:**
   - Autor wie, kto dostał build, i ma kontakt z każdym uczestnikiem, więc może przekazać klauzulę, odebrać zgodę i obsłużyć żądanie usunięcia danych (D5, D27).
   - Badanie trwa w okresie świątecznym, w tym przez kilka dni, w których autor nie może reagować na bieżąco; przy uczestnikach znanych bezpośrednio lub przez znajomych pytania i żądania można obsłużyć z opóźnieniem.
@@ -370,7 +370,7 @@ Jedyna wersja dziennika znajduje się w repozytorium systemu: `docs/decyzje.md`.
   - prywatny link przekazywany dalej przez znajomych (odrzucone: autor nie wiedziałby, kto ma grę i czy dostał klauzulę);
   - start ze znajomymi i rozszerzenie rekrutacji na publiczną w trakcie badania (odrzucone: zmiana klauzuli w trakcie badania, brak obsługi nowych uczestników w czasie nieobecności autora).
 - **Źródła:** Rozporządzenie Parlamentu Europejskiego i Rady (UE) 2016/679 (RODO), art. 2 ust. 2 lit. c.
-- **Status:** przyjęte (klauzula informacyjna i potwierdzenie zgody – do przygotowania; sposób przechowywania potwierdzeń zmieniony 21.12.2026: osobno, a nie razem z danymi badania)
+- **Status:** przyjęte (klauzula informacyjna i zgody – D38; sposób przechowywania potwierdzeń zmieniony 21.12.2026: osobno, a nie razem z danymi badania)
 
 ## D34. Ponawianie wysyłki zdarzeń z gry: kody chwilowych błędów, rosnące opóźnienie, kolejka tylko w pamięci
 
@@ -500,6 +500,34 @@ Jedyna wersja dziennika znajduje się w repozytorium systemu: `docs/decyzje.md`.
 - **Źródła:** dokumentacja Godot 4.4: `Time` (https://docs.godotengine.org/en/4.4/classes/class_time.html), `ProjectSettings`, w tym plik `override.cfg` (https://docs.godotengine.org/en/4.4/classes/class_projectsettings.html); RFC 9110 – HTTP Semantics, sekcja 15.5.11 (410) (https://www.rfc-editor.org/rfc/rfc9110.html); Rozporządzenie (UE) 2016/679 (RODO), art. 5 ust. 1 lit. b i c.
 - **Status:** przyjęte (część w grze sprawdzona 21.12.2026: data przyszła, przeszła i niepoprawna; wyłączenie API, usunięcie późniejszych zdarzeń i wpis DNS – po zakończeniu badania)
 
+## D38. Administrator danych, zgody uczestników i klauzula informacyjna
+
+- **Decyzja:**
+  - Administratorem danych uczestników jest autor pracy, jako osoba prywatna. Badanie nie jest projektem AGH i nie wymaga zgłoszenia do uczelnianego rejestru czynności przetwarzania.
+  - Dane z gry są traktowane ostrożnościowo jak dane osobowe, chociaż ich status nie jest pewny.
+  - Podstawą przetwarzania jest zgoda uczestnika (RODO, art. 6 ust. 1 lit. a). Przed otrzymaniem gry każdy uczestnik składa w jednej wiadomości dwa osobne oświadczenia: zgodę na udział w badaniu (z potwierdzeniem ukończenia 18 lat) i zgodę na przetwarzanie danych z gry.
+  - Każdy uczestnik dostaje przed grą klauzulę informacyjną tej samej treści, obejmującą punkty z art. 13 RODO.
+  - Surowe dane i ich kopie zapasowe są usuwane najpóźniej 30 kwietnia 2027 r. W pracy zostają tylko zbiorcze wyniki i mapy, bez informacji pozwalających rozpoznać uczestnika.
+  - Żądania dotyczące danych (dostęp, usunięcie) są obsługiwane na podstawie `player_id`, który uczestnik odczytuje z pliku `telemetry.cfg` na swoim komputerze; klauzula podaje ścieżkę do tego pliku.
+  - Umowa powierzenia przetwarzania danych z dostawcą serwera (D36) nie jest zawierana.
+- **Uzasadnienie:**
+  - Autor sam ustala cel badania, zakres danych i sposób ich przechowywania, a to według art. 4 pkt 7 RODO określa administratora. Do takiego wniosku skłania się też Inspektor Ochrony Danych AGH, przy założeniu, że badanie jest własną inicjatywą autora.
+  - To, czy zdarzenia z losowym identyfikatorem są danymi osobowymi, zależy od realnej możliwości powiązania ich z osobą. Autor zna uczestników i w pojedynczych przypadkach mógłby to zrobić (np. gdy uczestnik napisze, kiedy grał i z jakim wynikiem), więc ostrożniejsze jest stosowanie zasad RODO. Koszt tej ostrożności jest mały: krótka klauzula i dwie zgody.
+  - Dostawca serwera nie zna uczestników i nie ma jak ich rozpoznać; w odpowiedzi na pytanie autora uznał, że nie są to dane osobowe i umowa powierzenia nie jest wymagana. Podobnie orzekł Trybunał Sprawiedliwości UE: dane spseudonimizowane nie muszą być danymi osobowymi dla każdego podmiotu (C-413/23 P).
+  - Oddzielenie zgody na udział od zgody na przetwarzanie danych zalecił Inspektor Ochrony Danych AGH.
+  - Termin usunięcia to ok. trzy miesiące po ostatnim możliwym terminie obrony, z zapasem na poprawki i ponowne sprawdzenie wyników.
+- **Wady przyjętego rozwiązania:**
+  - Brak umowy powierzenia opiera się na pisemnym stanowisku dostawcy serwera i ocenie autora. Przy innej ocenie statusu danych trzeba byłoby zawrzeć taką umowę (art. 28 RODO) albo zmienić dostawcę; zabezpieczenia danych (D36) pozostają takie same.
+  - Zgodę można wycofać w każdej chwili, więc część danych może wypaść z analizy.
+  - Bez pliku `telemetry.cfg` (np. po jego usunięciu) nie da się wskazać danych konkretnego uczestnika.
+- **Rozważane alternatywy:**
+  - uznanie danych za anonimowe i rezygnacja z klauzuli i zgód (odrzucone: status danych jest niepewny, a uczestnicy powinni wiedzieć, co wysyła gra);
+  - prawnie uzasadniony interes jako podstawa (art. 6 ust. 1 lit. f) (odrzucone: wymaga oceny i uzasadnienia równowagi interesów; przy bezpośrednim kontakcie z każdym uczestnikiem zgoda jest prostsza i czytelniejsza);
+  - jedna wspólna zgoda „zgadzam się” (odrzucone: łączy dwie różne zgody);
+  - serwer u dostawcy z umową powierzenia w regulaminie, np. OVHcloud (odrzucone: dodatkowy koszt i ponowna konfiguracja serwera; do rozważenia ponownie, gdyby umowa okazała się konieczna – adres API w grze to własna domena, więc zmiana serwera nie wymaga nowego buildu).
+- **Źródła:** Rozporządzenie (UE) 2016/679 (RODO), art. 4 pkt 1, 5 i 7, art. 6 ust. 1, art. 7, 13, 17 i 28; wyrok Trybunału Sprawiedliwości UE z 4 września 2025 r., C-413/23 P (https://eur-lex.europa.eu/eli/C/2025/5551/oj); konsultacja z Inspektorem Ochrony Danych AGH (21.12.2026).
+- **Status:** przyjęte (klauzula gotowa 21.12.2026; adres e-mail badania – po uruchomieniu domeny)
+
 ---
 
 ## Do ustalenia
@@ -525,8 +553,8 @@ Jedyna wersja dziennika znajduje się w repozytorium systemu: `docs/decyzje.md`.
 - [ ] Zabezpieczenia API na serwerze: limit liczby żądań (D4) i rozmiaru żądania; wyłączenie zapisu adresów IP w logach uvicorna i serwera pośredniczącego (D5) oraz konfiguracja logów aplikacji; opcjonalny token w buildzie (odsiewa przypadkowy ruch, ale nie jest zabezpieczeniem, D4), np. osobny dla każdego kanału rekrutacji; wyłączenie API po badaniu – uvicorn bez dziennika żądań (D35); pozostałe razem z serwerem pośredniczącym
 - [ ] Kontrola wiarygodności zdarzeń w ETL (pozycje poza poziomem, czas spoza okresu badania, nieznana wersja gry, nienaturalna liczba zdarzeń) – oznaczanie podejrzanych sesji bez zmian w `raw_events` (D27); codzienny podgląd liczby zdarzeń w trakcie badania
 - [ ] Model zagrożeń jako fragment pracy: kto i jak może wysyłać fałszywe dane, co jest chronione, czego świadomie nie chronimy (D4)
-- [ ] Administrator danych w badaniu (ja czy AGH) i klauzula informacyjna dla testerów – z promotorem, ewentualnie z Inspektorem Ochrony Danych AGH (D5) – pytanie wysłane do Inspektora Ochrony Danych AGH 21.12.2026; od odpowiedzi zależy też podstawa prawna podana w klauzuli
-- [ ] Jak tester może poznać swój identyfikator (`player_id`), żeby zażądać usunięcia swoich danych (RODO, art. 17) – razem z klauzulą (D5, D27); identyfikator jest zapisany w pliku `user://telemetry.cfg` na komputerze testera (D30)
+- [x] Administrator danych w badaniu (ja czy AGH) i klauzula informacyjna dla testerów – z promotorem, ewentualnie z Inspektorem Ochrony Danych AGH (D5) – administratorem jest autor, podstawą zgoda (D38)
+- [x] Jak tester może poznać swój identyfikator (`player_id`), żeby zażądać usunięcia swoich danych (RODO, art. 17) – razem z klauzulą (D5, D27); identyfikator jest zapisany w pliku `user://telemetry.cfg` na komputerze testera (D30) – ścieżka do pliku w klauzuli (D38)
 - [ ] Narzędzie do bibliografii (wstępnie Mendeley)
 - [x] Zamrożenie wszystkich zależności, także pośrednich (lock file), przed `v1.0-badanie` (D11). Generowane pod Linuksa (obraz Dockera), bo zestaw pakietów różni się między Windows a Linuksem (np. `uvloop`, `colorama`). – `requirements.lock` (D35)
 - [x] Endpoint gotowości (readiness) sprawdzający bazę – `GET /ready` (D17, D24)
