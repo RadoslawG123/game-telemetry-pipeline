@@ -263,7 +263,7 @@ Jedyna wersja dziennika znajduje się w repozytorium systemu: `docs/decyzje.md`.
 - **Znane ograniczenia (do kroku 4b i etapu serwera):** Kolejka jest tylko w pamięci, więc niewysłane zdarzenia giną przy zamknięciu gry (GameAnalytics zaleca lokalny zapis zdarzeń z kolejki). Ponawianie trwa bez końca co stałe 5 s, bez rosnącego opóźnienia, z ostrzeżeniem w logu przy każdej próbie. Brak limitu długości kolejki. Kody 429 (limit żądań, D4) oraz 502 i 504 (serwer pośredniczący przy niedziałającym API) są dziś traktowane jak błędy ostateczne i muszą trafić do kodów ponawianych. Build nie ma daty końca badania: po wyłączeniu API stare buildy ponawiałyby bez końca, a po zmianie właściciela adresu wysyłałyby dane do obcej osoby (D5).
 - **Rozważane alternatywy:** wysyłanie bez kolejki lub kilkoma węzłami `HTTPRequest` naraz (odrzucone: brak gwarancji kolejności, D20); usuwanie zdarzenia z kolejki w chwili wysłania (odrzucone: nie da się ponowić); ponawianie każdego błędu (odrzucone: blokada kolejki przy 422 i 500); limit prób na zdarzenie (odłożone: przy dłuższej awarii gubiłby dane; do rozważenia w kroku 4b); brak ponawiania (wersja pośrednia 4a-3a; odrzucone: krótka awaria serwera oznaczałaby utratę danych, D9).
 - **Źródła:** dokumentacja Godot 4.4: `HTTPRequest` (https://docs.godotengine.org/en/4.4/classes/class_httprequest.html), `Timer` (https://docs.godotengine.org/en/4.4/classes/class_timer.html), pauza i tryby przetwarzania (https://docs.godotengine.org/en/4.4/tutorials/scripting/pausing_games.html); GameAnalytics – zalecenia dla SDK, m.in. lokalne przechowywanie kolejki zdarzeń (https://docs.gameanalytics.com/event-tracking-and-integrations/sdks-and-collection-api/api/event-types/); idempotentność po stronie serwera – źródła w D28.
-- **Status:** przyjęte (ponawianie 408, 429, 502 i 504 oraz rosnące opóźnienie – D34; kolejka tylko w pamięci i brak limitu jej długości pozostają jako świadome ograniczenia – D34; data końca badania – osobna decyzja)
+- **Status:** przyjęte (ponawianie 408, 429, 502 i 504 oraz rosnące opóźnienie – D34; kolejka tylko w pamięci i brak limitu jej długości pozostają jako świadome ograniczenia – D34; data końca badania – D37)
 
 ## D32. Ostateczny model zdarzeń: typy zdarzeń, pola i numer zdarzenia w sesji
 
@@ -353,7 +353,7 @@ Jedyna wersja dziennika znajduje się w repozytorium systemu: `docs/decyzje.md`.
 
 ## D33. Zakres badania: znajomi autora i osoby przez nich polecone
 
-- **Decyzja:** Build `v1.0-badanie` trafia wyłącznie do znajomych autora oraz osób, które znajomi polecą. Każdy uczestnik dostaje grę bezpośrednio od autora, razem z klauzulą informacyjną, i potwierdza zgodę na udział przed pobraniem gry; potwierdzenia są przechowywane razem z danymi badania. Gra nie jest udostępniana publicznie (internet, serwer Discord koła naukowego), a uczestnicy nie przekazują jej dalej, tylko polecają kolejne osoby autorowi.
+- **Decyzja:** Build `v1.0-badanie` trafia wyłącznie do znajomych autora oraz osób, które znajomi polecą. Każdy uczestnik dostaje grę bezpośrednio od autora, razem z klauzulą informacyjną, i potwierdza zgodę na udział przed pobraniem gry; potwierdzenia (wiadomości w komunikatorze) są przechowywane osobno i nie są łączone z identyfikatorami graczy ani danymi z gry. Gra nie jest udostępniana publicznie (internet, serwer Discord koła naukowego), a uczestnicy nie przekazują jej dalej, tylko polecają kolejne osoby autorowi.
 - **Uzasadnienie:**
   - Autor wie, kto dostał build, i ma kontakt z każdym uczestnikiem, więc może przekazać klauzulę, odebrać zgodę i obsłużyć żądanie usunięcia danych (D5, D27).
   - Badanie trwa w okresie świątecznym, w tym przez kilka dni, w których autor nie może reagować na bieżąco; przy uczestnikach znanych bezpośrednio lub przez znajomych pytania i żądania można obsłużyć z opóźnieniem.
@@ -370,7 +370,7 @@ Jedyna wersja dziennika znajduje się w repozytorium systemu: `docs/decyzje.md`.
   - prywatny link przekazywany dalej przez znajomych (odrzucone: autor nie wiedziałby, kto ma grę i czy dostał klauzulę);
   - start ze znajomymi i rozszerzenie rekrutacji na publiczną w trakcie badania (odrzucone: zmiana klauzuli w trakcie badania, brak obsługi nowych uczestników w czasie nieobecności autora).
 - **Źródła:** Rozporządzenie Parlamentu Europejskiego i Rady (UE) 2016/679 (RODO), art. 2 ust. 2 lit. c.
-- **Status:** przyjęte (klauzula informacyjna i potwierdzenie zgody – do przygotowania)
+- **Status:** przyjęte (klauzula informacyjna i potwierdzenie zgody – do przygotowania; sposób przechowywania potwierdzeń zmieniony 21.12.2026: osobno, a nie razem z danymi badania)
 
 ## D34. Ponawianie wysyłki zdarzeń z gry: kody chwilowych błędów, rosnące opóźnienie, kolejka tylko w pamięci
 
@@ -378,7 +378,7 @@ Jedyna wersja dziennika znajduje się w repozytorium systemu: `docs/decyzje.md`.
   - Klient ponawia wysłanie zdarzenia przy braku odpowiedzi oraz przy kodach 408, 429, 502, 503 i 504 (stała `RETRY_CODES` w `Telemetry.gd`). Pozostałe kody spoza 2xx, w tym 500, są ostateczne (D28).
   - Opóźnienie przed ponowieniem rośnie dwukrotnie po każdej nieudanej próbie: 5, 10, 20, 30 s, dalej co 30 s (górny limit). Po pierwszej ostatecznej odpowiedzi wraca do 5 s. Liczba prób w czasie działania gry nie jest ograniczona.
   - Kolejka zostaje tylko w pamięci: bez zapisu na dysk, bez limitu długości i bez czekania na wysłanie zaległych zdarzeń przy zamykaniu gry.
-  - Ponawianie przez stare buildy po zakończeniu badania rozwiązuje osobna decyzja o dacie końca badania.
+  - Ponawianie przez stare buildy po zakończeniu badania rozwiązuje data końca badania w grze (D37).
 - **Uzasadnienie:**
   - Na serwerze przed API działa serwer pośredniczący (etap wdrożenia). Gdy API się restartuje albo nie odpowiada na czas, serwer pośredniczący odpowiada 502 lub 504. Dotąd takie zdarzenia były usuwane jako odrzucone (D31), więc krótka przerwa w pracy API oznaczała utratę danych.
   - 429 oznacza przekroczenie limitu żądań (D4), np. gdy po przerwie gra wysyła zaległe zdarzenia jedno za drugim. 408 i 503 według RFC 9110 również opisują sytuacje przejściowe.
@@ -472,6 +472,34 @@ Jedyna wersja dziennika znajduje się w repozytorium systemu: `docs/decyzje.md`.
 - **Źródła:** CloudFerro – tworzenie maszyny z Linuksem w Horizon (https://docs.cloudferro.com/en/latest/cloud/How-to-create-a-Linux-VM-and-access-it-from-Windows-desktop-on-CloudFerro-Cloud.html); CloudFerro – sieć z routerem w Horizon (https://docs.cloudferro.com/en/latest/networking/How-to-create-a-network-with-router-in-Horizon-Dashboard-on-CloudFerro-Cloud.html); Docker – instalacja Docker Engine na Ubuntu (https://docs.docker.com/engine/install/ubuntu/); PostgreSQL 18 – GRANT (https://www.postgresql.org/docs/18/sql-grant.html); Rozporządzenie (UE) 2016/679 (RODO), art. 32.
 - **Status:** przyjęte (sprawdzone na serwerze 20.12.2026: SSH tylko z kluczem, automatyczne poprawki, zapis i duplikat przez API, brak odczytu danych graczy przez rolę API, automatyczny start po restarcie maszyny; zmiana hasła konta i osobne logowanie innych osób – przed wysłaniem gry)
 
+## D37. Koniec badania: data w grze, po której telemetria się wyłącza, i ochrona po stronie serwera
+
+- **Decyzja:**
+  - Zbieranie danych kończy się z końcem 10 stycznia 2027 r. (północ czasu polskiego). Datę zawiera ustawienie `telemetry/study_end` w `project.godot`: `2027-01-10T23:00:00` w UTC, jedna wartość dla wszystkich buildów.
+  - `Telemetry.gd` porównuje datę z zegarem komputera raz, przy uruchomieniu gry (`_is_study_open()`). Po tej dacie telemetria się nie włącza: zdarzenia nie są zapisywane ani wysyłane, a `player_id` nie powstaje. Sama gra działa bez zmian.
+  - Brak daty albo niepoprawna data także wyłącza telemetrię, z komunikatem błędu.
+  - Po dacie końca API na serwerze zostaje wyłączone, a w analizie liczą się tylko zdarzenia odebrane przed tą datą (`received_at`); zdarzenia odebrane później są usuwane.
+  - Domena zostaje u autora po badaniu, a wpis DNS jest usuwany przed zwolnieniem adresu IP serwera.
+- **Uzasadnienie:**
+  - Bez daty końca każda kopia gry wysyłałaby dane przy każdym uruchomieniu, także długo po obronie, a po wyłączeniu serwera ponawiałaby próby bez końca co 30 s (D34). Dane zebrane po badaniu nie służyłyby celowi podanemu uczestnikom (RODO, art. 5 ust. 1 lit. b i c).
+  - Data w grze działa bez serwera i jest znana przed wysłaniem gry, więc klauzula informacyjna podaje ten sam termin.
+  - Jedna wartość bez nadpisań feature tagami (D30) nie może zostać pominięta przy eksporcie.
+  - Przy błędzie w ustawieniu lepiej stracić dane niż wysyłać je bez terminu; pomyłkę widać przy pierwszym uruchomieniu i w teście całości przed wysłaniem gry.
+  - Analiza danych zaczyna się 11 stycznia, więc termin nie może być późniejszy. Uczestnicy mają na grę ponad dwa tygodnie, a przy wysłaniu gry dopiero na początku stycznia – ok. tygodnia.
+  - Data w grze nie jest zabezpieczeniem, bo klient jest publiczny (D4). Przed danymi wysłanymi mimo końca badania chronią warstwy po stronie serwera; samo wyłączenie API wystarcza, bo baza nie jest dostępna z internetu (D23, D35).
+- **Wady przyjętego rozwiązania:**
+  - Datę można obejść: cofnąć zegar komputera, nadpisać ustawienie plikiem `override.cfg` obok gry albo zmodyfikować grę.
+  - Źle ustawiony zegar w komputerze uczestnika może wyłączyć telemetrię za wcześnie albo za późno.
+  - Gra uruchomiona przed północą wysyła zdarzenia aż do zamknięcia; zdarzenia odebrane po terminie są usuwane po stronie serwera.
+  - Przedłużenie badania wymaga nowego buildu i zmiany klauzuli.
+- **Rozważane alternatywy:**
+  - odpowiedź serwera „koniec badania” (np. kod 410), po której gra przestaje wysyłać (zaleta: termin można zmienić bez nowego buildu; odrzucone: serwer i domena musiałyby działać po badaniu, a gra i tak wysyłałaby pierwsze zdarzenie);
+  - sprawdzanie daty także przy każdym zdarzeniu (odrzucone: więcej kodu i testów dla sesji trwających o północy, które i tak odcina serwer);
+  - samo wyłączenie serwera, bez daty w grze (odrzucone: kopie gry ponawiałyby próby bez końca, a po wygaśnięciu domeny mogłyby wysyłać dane do obcej osoby, D31);
+  - osobna data dla buildu badawczego przez feature tag (odrzucone: brak nadpisania przy eksporcie byłby łatwy do przeoczenia).
+- **Źródła:** dokumentacja Godot 4.4: `Time` (https://docs.godotengine.org/en/4.4/classes/class_time.html), `ProjectSettings`, w tym plik `override.cfg` (https://docs.godotengine.org/en/4.4/classes/class_projectsettings.html); RFC 9110 – HTTP Semantics, sekcja 15.5.11 (410) (https://www.rfc-editor.org/rfc/rfc9110.html); Rozporządzenie (UE) 2016/679 (RODO), art. 5 ust. 1 lit. b i c.
+- **Status:** przyjęte (część w grze sprawdzona 21.12.2026: data przyszła, przeszła i niepoprawna; wyłączenie API, usunięcie późniejszych zdarzeń i wpis DNS – po zakończeniu badania)
+
 ---
 
 ## Do ustalenia
@@ -497,7 +525,7 @@ Jedyna wersja dziennika znajduje się w repozytorium systemu: `docs/decyzje.md`.
 - [ ] Zabezpieczenia API na serwerze: limit liczby żądań (D4) i rozmiaru żądania; wyłączenie zapisu adresów IP w logach uvicorna i serwera pośredniczącego (D5) oraz konfiguracja logów aplikacji; opcjonalny token w buildzie (odsiewa przypadkowy ruch, ale nie jest zabezpieczeniem, D4), np. osobny dla każdego kanału rekrutacji; wyłączenie API po badaniu – uvicorn bez dziennika żądań (D35); pozostałe razem z serwerem pośredniczącym
 - [ ] Kontrola wiarygodności zdarzeń w ETL (pozycje poza poziomem, czas spoza okresu badania, nieznana wersja gry, nienaturalna liczba zdarzeń) – oznaczanie podejrzanych sesji bez zmian w `raw_events` (D27); codzienny podgląd liczby zdarzeń w trakcie badania
 - [ ] Model zagrożeń jako fragment pracy: kto i jak może wysyłać fałszywe dane, co jest chronione, czego świadomie nie chronimy (D4)
-- [ ] Administrator danych w badaniu (ja czy AGH) i klauzula informacyjna dla testerów – z promotorem, ewentualnie z Inspektorem Ochrony Danych AGH (D5)
+- [ ] Administrator danych w badaniu (ja czy AGH) i klauzula informacyjna dla testerów – z promotorem, ewentualnie z Inspektorem Ochrony Danych AGH (D5) – pytanie wysłane do Inspektora Ochrony Danych AGH 21.12.2026; od odpowiedzi zależy też podstawa prawna podana w klauzuli
 - [ ] Jak tester może poznać swój identyfikator (`player_id`), żeby zażądać usunięcia swoich danych (RODO, art. 17) – razem z klauzulą (D5, D27); identyfikator jest zapisany w pliku `user://telemetry.cfg` na komputerze testera (D30)
 - [ ] Narzędzie do bibliografii (wstępnie Mendeley)
 - [x] Zamrożenie wszystkich zależności, także pośrednich (lock file), przed `v1.0-badanie` (D11). Generowane pod Linuksa (obraz Dockera), bo zestaw pakietów różni się między Windows a Linuksem (np. `uvloop`, `colorama`). – `requirements.lock` (D35)
@@ -507,4 +535,4 @@ Jedyna wersja dziennika znajduje się w repozytorium systemu: `docs/decyzje.md`.
 - [x] Niezawodność klienta przed `v1.0-badanie` (krok 4b, D31): zapis niewysłanych zdarzeń na dysk z limitem rozmiaru i wieku, wysłanie zaległych przy zamykaniu gry, rosnące opóźnienie ponawiania z górnym limitem, ponawianie także przy 429, 502 i 504, limit długości kolejki, mniej komunikatów w logu (ostrzeżenie przy pierwszej porażce i przy powrocie połączenia) – zakres ograniczony: ponawianie 408, 429, 502, 503 i 504 oraz rosnące opóźnienie z limitem 30 s; bez zapisu na dysk, limitu kolejki, czekania przy zamykaniu gry i zmian w logach (D34)
 - [ ] Build dla testerów w ustawieniach projektu (D30): włączona telemetria i adres serwera tylko w eksporcie badawczym (feature tags); na `master` repo gry telemetria włączona tylko w buildach debug (D2, D30)
 - [ ] Scenariusz testowy gry przed `v1.0-badanie`: każdy typ zdarzenia i każda wartość `cause` przyjęte przez API (D32)
-- [ ] Data końca badania wpisana w build `v1.0-badanie` (po niej telemetria się wyłącza) i nieoddawanie domeny API przez jakiś czas po badaniu, żeby stare buildy nie wysyłały danych do obcej osoby – razem z klauzulą (D5, D31)
+- [x] Data końca badania wpisana w build `v1.0-badanie` (po niej telemetria się wyłącza) i nieoddawanie domeny API przez jakiś czas po badaniu, żeby stare buildy nie wysyłały danych do obcej osoby – razem z klauzulą (D5, D31) – koniec 10 stycznia 2027 r. (D37)
