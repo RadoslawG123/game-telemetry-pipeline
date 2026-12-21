@@ -457,7 +457,7 @@ Jedyna wersja dziennika znajduje się w repozytorium systemu: `docs/decyzje.md`.
   - Przy błędzie w API lub w jego zależnościach rola `telemetry_api` pozwala najwyżej dopisać zdarzenia, co i tak może zrobić każdy przez API (D4); nie pozwala odczytać danych graczy, usunąć wierszy ani zmienić tabel (sprawdzone na serwerze).
   - Hasła generowane prosto do pliku nie pojawiają się na ekranie, w historii poleceń ani w innych miejscach; administrator wchodzi do bazy poleceniem `docker compose exec`, bez hasła (D23).
 - **Wady przyjętego rozwiązania:**
-  - Dysk maszyny nie jest osobnym wolumenem: usunięcie maszyny usuwa dane. Chronią przed tym kopie zapasowe bazy (do przygotowania przed wysłaniem gry).
+  - Dysk maszyny nie jest osobnym wolumenem: usunięcie maszyny usuwa dane. Chronią przed tym kopie zapasowe bazy na osobnym wolumenie (D40).
   - Port 22 jest otwarty dla całego internetu, więc usługę SSH widzą boty; chroni ją wyłącznie logowanie kluczem.
   - Automatyczne poprawki nie restartują maszyny (poprawki jądra działają po ręcznym restarcie), a Docker wymaga ręcznej aktualizacji.
   - Rola `telemetry_api` może policzyć wiersze i odczytać `event_id` (losowe identyfikatory zdarzeń, bez powiązania z graczem); to skutek uprawnienia wymaganego przez `ON CONFLICT` (D28).
@@ -560,6 +560,35 @@ Jedyna wersja dziennika znajduje się w repozytorium systemu: `docs/decyzje.md`.
 - **Źródła:** dokumentacja Traefik: certyfikaty ACME (https://doc.traefik.io/traefik/reference/install-configuration/tls/certificate-resolvers/acme/), limit żądań (https://doc.traefik.io/traefik/reference/routing-configuration/http/middlewares/ratelimit/), limit rozmiaru (https://doc.traefik.io/traefik/reference/routing-configuration/http/middlewares/buffering/), logi (https://doc.traefik.io/traefik/reference/install-configuration/observability/logs-and-accesslogs/); Rozporządzenie (UE) 2016/679 (RODO), art. 32.
 - **Status:** przyjęte (konfiguracja sprawdzona 21.12.2026 poza serwerem: wystawienie certyfikatu przez testowy serwer ACME, dozwolone adresy, limity, brak adresów IP w logach, wysyłka zdarzeń z klienta gry przez HTTPS; uruchomienie na serwerze – po aktywacji domeny)
 
+## D40. Kopie zapasowe bazy: codziennie na osobnym dysku i ręcznie na komputerze autora
+
+- **Decyzja:**
+  - Skrypt `scripts/backup.sh` codziennie o 3:15 UTC (cron) zapisuje kopię całej bazy (`pg_dump`, format skompresowany) na osobnym wolumenie w tym samym projekcie CloudFerro (5 GB, `/mnt/telemetry-backup`).
+  - Po zapisaniu skrypt czyta kopię w całości, żeby wykryć uszkodzony plik. Kopie starsze niż 7 dni są usuwane, ale tylko po udanym wykonaniu nowej.
+  - Jeśli wolumen nie jest podłączony, skrypt kończy się błędem, zamiast zapisać kopię na dysku z bazą.
+  - Autor dodatkowo pobiera kopię na swój komputer: przed wyjazdem, po powrocie i na koniec badania.
+  - Do plików ma dostęp tylko użytkownik serwera, który je tworzy (i administrator).
+- **Uzasadnienie:**
+  - Baza leży na dysku maszyny, więc usunięcie maszyny usuwa dane (D36). Osobny wolumen istnieje niezależnie od niej i można go podłączyć do innej.
+  - Badania nie da się powtórzyć, a w jego trakcie autor przez kilka dni nie może reagować, więc kopie muszą powstawać bez jego udziału.
+  - Możliwość szybkiego odtworzenia danych jest jednym z wymagań bezpieczeństwa (RODO, art. 32 ust. 1 lit. c).
+  - Krótki okres przechowywania sprawia, że dane usunięte na żądanie uczestnika (D38) znikają także z kopii na serwerze najpóźniej po ok. tygodniu.
+  - `pg_dump` uruchamiany w kontenerze bazy ma tę samą wersję co serwer i nie wymaga hasła.
+- **Wady przyjętego rozwiązania:**
+  - Przy awarii można stracić zdarzenia z ostatniej doby.
+  - Wolumen jest na tym samym koncie i w tym samym regionie co maszyna; przed ich utratą chroni tylko kopia na komputerze autora, wykonywana ręcznie.
+  - Kopie na serwerze są chronione tak samo jak sama baza (dostęp do konta w chmurze i do serwera, D36). Słabiej chroniona jest kopia pobrana na komputer autora, dlatego jest przechowywana w archiwum szyfrowanym hasłem.
+  - Nieudana kopia nie wysyła powiadomienia, wynik trzeba sprawdzać w logu.
+  - Po żądaniu usunięcia danych trzeba pamiętać także o kopiach pobranych na komputer.
+- **Rozważane alternatywy:**
+  - kopie tylko na dysku maszyny (odrzucone: znikają razem z bazą);
+  - magazyn obiektowy S3 u tego samego dostawcy (odrzucone: klucz dostępu na serwerze i dodatkowy program, a lokalizacja i konto te same);
+  - wyłącznie ręczne pobieranie kopii (odrzucone: nie działa w czasie nieobecności autora);
+  - migawki całej maszyny (odrzucone: obejmują także system i hasła, a odtworzenie samej bazy w innym miejscu jest trudniejsze);
+  - ciągłe archiwizowanie zmian (WAL) (zaleta: niemal bez utraty danych; odrzucone: znacznie więcej konfiguracji niż wymaga krótkie badanie).
+- **Źródła:** PostgreSQL 18 – pg_dump (https://www.postgresql.org/docs/18/app-pgdump.html), pg_restore (https://www.postgresql.org/docs/18/app-pgrestore.html); CloudFerro – dołączanie wolumenu (https://docs.cloudferro.com/en/latest/datavolume/How-to-attach-a-volume-to-VM-less-than-2TB-on-Linux-on-CloudFerro-Cloud.html); Rozporządzenie (UE) 2016/679 (RODO), art. 32 ust. 1 lit. c.
+- **Status:** przyjęte (kopia i odtworzenie do osobnej bazy sprawdzone na serwerze 21.12.2026; pierwsze uruchomienie przez cron – do sprawdzenia 22.12.2026)
+
 ---
 
 ## Do ustalenia
@@ -580,7 +609,7 @@ Jedyna wersja dziennika znajduje się w repozytorium systemu: `docs/decyzje.md`.
 - [ ] Notatki z rozdz. 2 i 10 książki Game Analytics (później)
 - [ ] Technologia dashboardu
 - [x] Hosting backendu na czas zbierania danych od testerów – kandydat: maszyna wirtualna w CloudFerro z docker compose (dane w UE, posiadane kredyty; sprawdzić ich ważność); zasady dostępu do bazy w D23 – CloudFerro, region WAW4-1, osobny projekt tylko dla badania (D36)
-- [ ] Serwer: port bazy na `127.0.0.1` (dostęp przez tunel SSH) czy bez publikowania portu; kopie zapasowe bazy (D23) – port bazy także na serwerze tylko na `127.0.0.1` (D35); kopie zapasowe – przed wysłaniem gry
+- [x] Serwer: port bazy na `127.0.0.1` (dostęp przez tunel SSH) czy bez publikowania portu; kopie zapasowe bazy (D23) – port bazy także na serwerze tylko na `127.0.0.1` (D35); kopie zapasowe – codziennie na osobnym wolumenie (D40)
 - [x] Osobna rola bazy dla API bez uprawnień superużytkownika – przed `v1.0-badanie` (D23); potrzebne prawa: `INSERT` na `raw_events` i `SELECT` na kolumnie `event_id` (wymaga tego `ON CONFLICT`, D28) – rola `telemetry_api` (D36)
 - [x] Zabezpieczenia API na serwerze: limit liczby żądań (D4) i rozmiaru żądania; wyłączenie zapisu adresów IP w logach uvicorna i serwera pośredniczącego (D5) oraz konfiguracja logów aplikacji; opcjonalny token w buildzie (odsiewa przypadkowy ruch, ale nie jest zabezpieczeniem, D4), np. osobny dla każdego kanału rekrutacji; wyłączenie API po badaniu – uvicorn bez dziennika żądań (D35), limity i logi Traefika, bez tokenu (D39), wyłączenie API po badaniu (D37)
 - [ ] Kontrola wiarygodności zdarzeń w ETL (pozycje poza poziomem, czas spoza okresu badania, nieznana wersja gry, nienaturalna liczba zdarzeń) – oznaczanie podejrzanych sesji bez zmian w `raw_events` (D27); codzienny podgląd liczby zdarzeń w trakcie badania
