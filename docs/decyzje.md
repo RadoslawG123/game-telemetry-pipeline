@@ -528,6 +528,38 @@ Jedyna wersja dziennika znajduje się w repozytorium systemu: `docs/decyzje.md`.
 - **Źródła:** Rozporządzenie (UE) 2016/679 (RODO), art. 4 pkt 1, 5 i 7, art. 6 ust. 1, art. 7, 13, 17 i 28; wyrok Trybunału Sprawiedliwości UE z 4 września 2025 r., C-413/23 P (https://eur-lex.europa.eu/eli/C/2025/5551/oj); konsultacja z Inspektorem Ochrony Danych AGH (21.12.2026).
 - **Status:** przyjęte (klauzula gotowa 21.12.2026; adres e-mail badania – po uruchomieniu domeny)
 
+## D39. Dostęp do API z internetu: własna domena, Traefik, HTTPS i limity
+
+- **Decyzja:**
+  - API jest dostępne pod adresem `https://api.escapefromthefactory.pl` (własna domena autora). Ten adres jest wpisany w build badawczy.
+  - Jedyną usługą widoczną z internetu jest serwer pośredniczący Traefik (`compose.server.yaml`, wersja 3.8.3) na porcie 443. API i baza nadal są dostępne tylko wewnątrz serwera (D23, D35).
+  - Certyfikat HTTPS wystawia i odnawia automatycznie Let's Encrypt (sprawdzenie domeny przez port 443, więc port 80 pozostaje zamknięty).
+  - Traefik przepuszcza tylko ścieżki `/events`, `/ready` i `/health`; pozostałe adresy, w tym dokumentacja API `/docs`, dają 404.
+  - Limity: 20 żądań na sekundę na adres IP z zapasem 200 żądań (nadmiar: 429) i 10 kB na żądanie (większe: 413).
+  - Adresy IP uczestników nie są zapisywane: dziennik żądań Traefika jest wyłączony, a poziom logowania to `ERROR`. Adres IP jest używany tylko w pamięci, do liczenia limitu.
+  - Reguły są w pliku `traefik/dynamic.yaml`, bez dostępu Traefika do gniazda Dockera.
+- **Uzasadnienie:**
+  - Własna domena oddziela grę od serwera: przeniesienie systemu na inną maszynę wymaga tylko zmiany wpisu DNS, bez nowego buildu.
+  - Szyfrowanie chroni identyfikatory i zdarzenia w drodze między graczem a serwerem (RODO, art. 32).
+  - Traefik ma w jednym programie automatyczne certyfikaty i wbudowane limity, a konfiguracja mieści się w repozytorium.
+  - Dostęp do gniazda Dockera dawałby programowi widocznemu z internetu kontrolę nad całym serwerem; przy jednej usłudze reguły w pliku wystarczają.
+  - Limit żądań jest wyższy niż możliwości jednego gracza: gra wysyła zdarzenia pojedynczo i czeka na odpowiedź. Próba symulująca powrót serwera po awarii (20 graczy, każdy z zaległymi zdarzeniami): wszystkie zdarzenia zapisane. Przy pierwotnie rozważanym limicie 5 żądań na sekundę też nic nie ginęło, ale zaległości schodziły wolniej, co zwiększa ryzyko, że gracz zamknie grę przed ich wysłaniem (D34).
+  - Największe poprawne zdarzenie ma ok. 0,5 kB, więc limit 10 kB odcina tylko żądania spoza gry.
+- **Wady przyjętego rozwiązania:**
+  - Limit nie zatrzymuje fałszywych zdarzeń, tylko ich tempo (D4): z jednego adresu można wysłać ok. 400 MB danych dziennie. Potrzebny jest codzienny podgląd liczby zdarzeń.
+  - Brak dziennika żądań utrudnia ustalenie przyczyny problemu u konkretnego gracza; zostają kody odpowiedzi w logu gry i dane w bazie.
+  - Serwer pośredniczący to dodatkowy element, który może ulec awarii (automatyczny restart, D35).
+  - Domena kosztuje i musi pozostać u autora po badaniu (D37).
+- **Rozważane alternatywy:**
+  - Caddy (zaleta: najprostsza konfiguracja i automatyczne certyfikaty; odrzucone: limit żądań wymaga dodatkowego modułu i własnej kompilacji programu);
+  - nginx z certbotem (zaleta: bardzo popularny, ma wbudowane limity; odrzucone: certyfikaty obsługuje osobny program, więcej elementów do skonfigurowania i pilnowania);
+  - uvicorn z certyfikatem, bez serwera pośredniczącego (odrzucone: brak limitów i automatycznego odnawiania certyfikatu);
+  - darmowa subdomena albo sam adres IP (odrzucone: zależność od cudzej domeny, a przy adresie IP każda zmiana serwera wymaga nowego buildu);
+  - etykiety w Compose zamiast pliku z regułami (odrzucone: wymagają dostępu do gniazda Dockera);
+  - token dostępu w buildzie (odrzucone: gra jest publiczna, więc token da się z niej odczytać; nie jest zabezpieczeniem, D4).
+- **Źródła:** dokumentacja Traefik: certyfikaty ACME (https://doc.traefik.io/traefik/reference/install-configuration/tls/certificate-resolvers/acme/), limit żądań (https://doc.traefik.io/traefik/reference/routing-configuration/http/middlewares/ratelimit/), limit rozmiaru (https://doc.traefik.io/traefik/reference/routing-configuration/http/middlewares/buffering/), logi (https://doc.traefik.io/traefik/reference/install-configuration/observability/logs-and-accesslogs/); Rozporządzenie (UE) 2016/679 (RODO), art. 32.
+- **Status:** przyjęte (konfiguracja sprawdzona 21.12.2026 poza serwerem: wystawienie certyfikatu przez testowy serwer ACME, dozwolone adresy, limity, brak adresów IP w logach, wysyłka zdarzeń z klienta gry przez HTTPS; uruchomienie na serwerze – po aktywacji domeny)
+
 ---
 
 ## Do ustalenia
@@ -550,7 +582,7 @@ Jedyna wersja dziennika znajduje się w repozytorium systemu: `docs/decyzje.md`.
 - [x] Hosting backendu na czas zbierania danych od testerów – kandydat: maszyna wirtualna w CloudFerro z docker compose (dane w UE, posiadane kredyty; sprawdzić ich ważność); zasady dostępu do bazy w D23 – CloudFerro, region WAW4-1, osobny projekt tylko dla badania (D36)
 - [ ] Serwer: port bazy na `127.0.0.1` (dostęp przez tunel SSH) czy bez publikowania portu; kopie zapasowe bazy (D23) – port bazy także na serwerze tylko na `127.0.0.1` (D35); kopie zapasowe – przed wysłaniem gry
 - [x] Osobna rola bazy dla API bez uprawnień superużytkownika – przed `v1.0-badanie` (D23); potrzebne prawa: `INSERT` na `raw_events` i `SELECT` na kolumnie `event_id` (wymaga tego `ON CONFLICT`, D28) – rola `telemetry_api` (D36)
-- [ ] Zabezpieczenia API na serwerze: limit liczby żądań (D4) i rozmiaru żądania; wyłączenie zapisu adresów IP w logach uvicorna i serwera pośredniczącego (D5) oraz konfiguracja logów aplikacji; opcjonalny token w buildzie (odsiewa przypadkowy ruch, ale nie jest zabezpieczeniem, D4), np. osobny dla każdego kanału rekrutacji; wyłączenie API po badaniu – uvicorn bez dziennika żądań (D35); pozostałe razem z serwerem pośredniczącym
+- [x] Zabezpieczenia API na serwerze: limit liczby żądań (D4) i rozmiaru żądania; wyłączenie zapisu adresów IP w logach uvicorna i serwera pośredniczącego (D5) oraz konfiguracja logów aplikacji; opcjonalny token w buildzie (odsiewa przypadkowy ruch, ale nie jest zabezpieczeniem, D4), np. osobny dla każdego kanału rekrutacji; wyłączenie API po badaniu – uvicorn bez dziennika żądań (D35), limity i logi Traefika, bez tokenu (D39), wyłączenie API po badaniu (D37)
 - [ ] Kontrola wiarygodności zdarzeń w ETL (pozycje poza poziomem, czas spoza okresu badania, nieznana wersja gry, nienaturalna liczba zdarzeń) – oznaczanie podejrzanych sesji bez zmian w `raw_events` (D27); codzienny podgląd liczby zdarzeń w trakcie badania
 - [ ] Model zagrożeń jako fragment pracy: kto i jak może wysyłać fałszywe dane, co jest chronione, czego świadomie nie chronimy (D4)
 - [x] Administrator danych w badaniu (ja czy AGH) i klauzula informacyjna dla testerów – z promotorem, ewentualnie z Inspektorem Ochrony Danych AGH (D5) – administratorem jest autor, podstawą zgoda (D38)
