@@ -19,10 +19,15 @@ telemetry_pipeline/   # Python package: API (ETL later)
 tests/                # tests (most without a database, some against a test database)
 docs/                 # design decisions log
 compose.yaml          # Docker Compose stack (PostgreSQL)
+compose.server.yaml   # server only: API, migrations, Traefik (HTTPS)
+Dockerfile            # image of the API, built on the server
+traefik/              # routing and limits of the reverse proxy
+scripts/              # server scripts (database backup)
 alembic.ini           # database migrations configuration (Alembic)
 migrations/           # database migrations
 .env.example          # configuration template, copy to .env
 requirements.txt      # runtime dependencies
+requirements.lock     # exact versions of all packages in the API image
 requirements-dev.txt  # development and test dependencies
 ```
 
@@ -110,3 +115,27 @@ area; needs a running database, the image is saved to `output/death_map.png`):
 ```bash
 python -m telemetry_pipeline.death_map
 ```
+
+## Backups (server)
+
+`scripts/backup.sh` saves a compressed copy of the whole database to a separate disk
+mounted at `/mnt/telemetry-backup` and keeps the copies from the last 7 days. Cron runs it
+every night (`crontab -l`, server time is UTC) and writes the result to a log:
+
+```cron
+15 3 * * * bash /home/eouser/game-telemetry-pipeline/scripts/backup.sh >> /home/eouser/telemetry-backup.log 2>&1
+```
+
+Check that a backup can be restored, using a temporary database (the real one is not touched):
+
+```bash
+FILE=$(ls -t /mnt/telemetry-backup/*.dump | head -1)
+docker compose exec -T db sh -c 'createdb -U "$POSTGRES_USER" restore_test'
+docker compose exec -T db sh -c 'pg_restore -U "$POSTGRES_USER" -d restore_test --exit-on-error' < "$FILE"
+docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d restore_test -c "SELECT count(*) FROM raw_events"'
+docker compose exec -T db sh -c 'dropdb -U "$POSTGRES_USER" restore_test'
+```
+
+To restore on a new server, start only the empty database (`docker compose up -d db`),
+create the `telemetry_api` role and run `pg_restore` with `-d "$POSTGRES_DB"` instead of
+`restore_test`. Do not run the migrations before that: the copy already contains the tables.
