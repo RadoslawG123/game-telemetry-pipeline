@@ -526,7 +526,7 @@ Jedyna wersja dziennika znajduje się w repozytorium systemu: `docs/decyzje.md`.
   - jedna wspólna zgoda „zgadzam się” (odrzucone: łączy dwie różne zgody);
   - serwer u dostawcy z umową powierzenia w regulaminie, np. OVHcloud (odrzucone: dodatkowy koszt i ponowna konfiguracja serwera; do rozważenia ponownie, gdyby umowa okazała się konieczna – adres API w grze to własna domena, więc zmiana serwera nie wymaga nowego buildu).
 - **Źródła:** Rozporządzenie (UE) 2016/679 (RODO), art. 4 pkt 1, 5 i 7, art. 6 ust. 1, art. 7, 13, 17 i 28; wyrok Trybunału Sprawiedliwości UE z 4 września 2025 r., C-413/23 P (https://eur-lex.europa.eu/eli/C/2025/5551/oj); konsultacja z Inspektorem Ochrony Danych AGH (21.12.2026).
-- **Status:** przyjęte (klauzula gotowa 21.12.2026; adres e-mail badania – po uruchomieniu domeny)
+- **Status:** przyjęte (klauzula gotowa 21.12.2026; skrzynka e-mail badania w domenie projektu działa od 22.12.2026)
 
 ## D39. Dostęp do API z internetu: własna domena, Traefik, HTTPS i limity
 
