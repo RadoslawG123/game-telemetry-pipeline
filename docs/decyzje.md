@@ -558,7 +558,7 @@ Jedyna wersja dziennika znajduje się w repozytorium systemu: `docs/decyzje.md`.
   - etykiety w Compose zamiast pliku z regułami (odrzucone: wymagają dostępu do gniazda Dockera);
   - token dostępu w buildzie (odrzucone: gra jest publiczna, więc token da się z niej odczytać; nie jest zabezpieczeniem, D4).
 - **Źródła:** dokumentacja Traefik: certyfikaty ACME (https://doc.traefik.io/traefik/reference/install-configuration/tls/certificate-resolvers/acme/), limit żądań (https://doc.traefik.io/traefik/reference/routing-configuration/http/middlewares/ratelimit/), limit rozmiaru (https://doc.traefik.io/traefik/reference/routing-configuration/http/middlewares/buffering/), logi (https://doc.traefik.io/traefik/reference/install-configuration/observability/logs-and-accesslogs/); Rozporządzenie (UE) 2016/679 (RODO), art. 32.
-- **Status:** przyjęte (konfiguracja sprawdzona 21.12.2026 poza serwerem: wystawienie certyfikatu przez testowy serwer ACME, dozwolone adresy, limity, brak adresów IP w logach, wysyłka zdarzeń z klienta gry przez HTTPS; uruchomienie na serwerze – po aktywacji domeny)
+- **Status:** przyjęte (konfiguracja sprawdzona 21.12.2026 poza serwerem: wystawienie certyfikatu przez testowy serwer ACME, dozwolone adresy, limity, brak adresów IP w logach, wysyłka zdarzeń z klienta gry przez HTTPS; uruchomione na serwerze 22.12.2026: certyfikat produkcyjny Let's Encrypt po próbie z testowym serwerem ACME, z internetu odpowiada `/ready`, a `/docs` zwraca 404)
 
 ## D40. Kopie zapasowe bazy: codziennie na osobnym dysku i ręcznie na komputerze autora
 
@@ -587,7 +587,7 @@ Jedyna wersja dziennika znajduje się w repozytorium systemu: `docs/decyzje.md`.
   - migawki całej maszyny (odrzucone: obejmują także system i hasła, a odtworzenie samej bazy w innym miejscu jest trudniejsze);
   - ciągłe archiwizowanie zmian (WAL) (zaleta: niemal bez utraty danych; odrzucone: znacznie więcej konfiguracji niż wymaga krótkie badanie).
 - **Źródła:** PostgreSQL 18 – pg_dump (https://www.postgresql.org/docs/18/app-pgdump.html), pg_restore (https://www.postgresql.org/docs/18/app-pgrestore.html); CloudFerro – dołączanie wolumenu (https://docs.cloudferro.com/en/latest/datavolume/How-to-attach-a-volume-to-VM-less-than-2TB-on-Linux-on-CloudFerro-Cloud.html); Rozporządzenie (UE) 2016/679 (RODO), art. 32 ust. 1 lit. c.
-- **Status:** przyjęte (kopia i odtworzenie do osobnej bazy sprawdzone na serwerze 21.12.2026; pierwsze uruchomienie przez cron – do sprawdzenia 22.12.2026)
+- **Status:** przyjęte (kopia i odtworzenie do osobnej bazy sprawdzone na serwerze 21.12.2026; pierwsza kopia przez cron wykonana 22.12.2026, a po restarcie maszyny dysk z kopiami i cron działają)
 
 ---
 
