@@ -589,6 +589,32 @@ Jedyna wersja dziennika znajduje się w repozytorium systemu: `docs/decyzje.md`.
 - **Źródła:** PostgreSQL 18 – pg_dump (https://www.postgresql.org/docs/18/app-pgdump.html), pg_restore (https://www.postgresql.org/docs/18/app-pgrestore.html); CloudFerro – dołączanie wolumenu (https://docs.cloudferro.com/en/latest/datavolume/How-to-attach-a-volume-to-VM-less-than-2TB-on-Linux-on-CloudFerro-Cloud.html); Rozporządzenie (UE) 2016/679 (RODO), art. 32 ust. 1 lit. c.
 - **Status:** przyjęte (kopia i odtworzenie do osobnej bazy sprawdzone na serwerze 21.12.2026; pierwsza kopia przez cron wykonana 22.12.2026, a po restarcie maszyny dysk z kopiami i cron działają)
 
+## D41. Powiadomienia o niedostępności API: zewnętrzny monitor
+
+- **Decyzja:**
+  - Usługa UptimeRobot (plan darmowy) co 5 minut wysyła żądanie `GET https://api.escapefromthefactory.pl/ready`. Brak odpowiedzi albo kod błędu (np. 503 przy niedostępnej bazie) powoduje powiadomienie autora e-mailem i w aplikacji mobilnej.
+  - Monitor sprawdza całą drogę z internetu do bazy: DNS, certyfikat, Traefik, API i połączenie roli API z bazą (`SELECT 1`, D17).
+  - Monitor działa przez czas zbierania danych i jest usuwany po wyłączeniu API (D37).
+  - Postępowanie po alercie jest spisane w krótkiej instrukcji dla autora (stan usług, logi, uruchomienie, miejsce na dysku).
+- **Uzasadnienie:**
+  - Przez część badania autor nie może na bieżąco sprawdzać serwera, a gra przechowuje niewysłane zdarzenia tylko w pamięci (D34). Niezauważona awaria oznaczałaby utratę danych z całego jej czasu.
+  - Monitor zewnętrzny wykrywa także awarię całej maszyny albo sieci, czego nie zrobi skrypt uruchamiany na tym samym serwerze.
+  - Historia przerw w działaniu służy do oceny kompletności zebranych danych.
+  - Usługa nie dostaje danych uczestników ani dostępu do serwera, tylko publiczny adres i odpowiedź `{"status":"ok"}`.
+- **Wady przyjętego rozwiązania:**
+  - Sprawdzanie co 5 minut: krótsze przerwy mogą zostać niezauważone (klient ponawia wysyłanie, D34).
+  - `/ready` nie sprawdza zapisu do `raw_events` (np. przy pełnym dysku baza przyjmuje połączenia, ale odrzuca zapis). Uzupełnieniem jest podgląd liczby zdarzeń w trakcie badania i sprawdzenie miejsca na dysku.
+  - Monitor nie obejmuje kopii zapasowych (D40).
+  - Zależność od zewnętrznej usługi; plan darmowy dopuszcza tylko użytek niekomercyjny.
+  - Powiadomienie tylko informuje; w czasie nieobecności autor może nie mieć możliwości reakcji.
+- **Rozważane alternatywy:**
+  - skrypt na serwerze (cron) wysyłający e-mail (odrzucone: nie powiadomi o awarii całej maszyny i wymaga hasła do poczty na serwerze);
+  - samodzielnie utrzymywany monitor, np. Uptime Kuma (odrzucone: kolejna maszyna do utrzymania albo zależność od tej samej);
+  - inne usługi zewnętrzne, np. Better Stack, HetrixTools (podobne możliwości, ten sam układ ryzyka);
+  - brak monitora i ręczne sprawdzanie (odrzucone: nieobecność autora w trakcie badania).
+- **Źródła:** UptimeRobot – plan darmowy (https://uptimerobot.com/free-uptime-monitoring/), cennik (https://uptimerobot.com/pricing/).
+- **Status:** przyjęte (monitor działa od 23.12.2026)
+
 ---
 
 ## Do ustalenia
