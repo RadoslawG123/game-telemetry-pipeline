@@ -665,7 +665,54 @@ Jedyna wersja dziennika znajduje się w repozytorium systemu: `docs/decyzje.md`.
   - ETL na serwerze, a wizualizacja lokalnie na pobranych wynikach (odrzucone: wyniki zawierają identyfikatory graczy);
   - automatyczne uruchamianie (cron) (odrzucone: przydatne tylko przez krótki czas, dodatkowy element do pilnowania).
 - **Źródła:** Kimball Group – ziarno tabeli (https://www.kimballgroup.com/data-warehouse-business-intelligence-resources/kimball-techniques/dimensional-modeling-techniques/grain/); PostgreSQL 18 – funkcje okna (https://www.postgresql.org/docs/18/tutorial-window.html); PostgreSQL 18 – schematy (https://www.postgresql.org/docs/18/ddl-schemas.html); PostgreSQL wiki – transakcyjny DDL (https://wiki.postgresql.org/wiki/Transactional_DDL_in_PostgreSQL:_A_Competitive_Analysis); AWS – ETL a ELT (https://aws.amazon.com/compare/the-difference-between-etl-and-elt/); Docker – `docker compose run` (https://docs.docker.com/reference/cli/docker/compose/run/); Kleppmann M., Riccomini C.: Designing Data-Intensive Applications, wyd. 2 (jak w D27).
-- **Status:** przyjęte (27.12.2026; implementacja w toku)
+- **Status:** przyjęte (27.12.2026; implementacja w toku; definicje i zmiana kolumn `player_segments` w D43)
+
+## D43. Definicje w ETL: sesje, odcinki i gracze
+
+- **Decyzja:**
+  - Wspólne zasady:
+    - ETL bierze tylko zdarzenia w formacie 2 (D32); starsze zdarzenia deweloperskie są pomijane.
+    - Czasy liczone są z `occurred_at` (zegar gracza), a nie z `received_at`, które przesuwa się przy ponownym wysyłaniu (D34).
+    - Czas gry bez pauz to suma odstępów między kolejnymi zdarzeniami sesji (w kolejności `seq`), z pominięciem odstępów zaczynających się od `session_started`, `game_paused`, `level_exited` i `level_completed` (menu, pauza, wyjście do menu, ekran końcowy).
+    - Podsumowania na graczu (`player_segments`, `players`) obejmują grę do pierwszego `level_completed` gracza: powtórki po ukończeniu są pomijane, a ponowny Start przed ukończeniem jest liczony. Tabele `deaths` i `sessions` zawierają wszystkie zdarzenia.
+  - `sessions` (sesja = zdarzenia z jednym `session_id`, nadawanym przez grę):
+    - początek i koniec to najwcześniejszy i najpóźniejszy `occurred_at`; do tego czas trwania, czas gry, liczba zdarzeń, luki w `seq` (największy numer minus liczba różnych numerów) i liczba śmierci;
+    - sposób zakończenia wynika z ostatniego zdarzenia: `level_completed` – `completed`, `level_exited` – `exited`, `game_paused` – `paused`, `session_started` – `no_level`, każde inne – `interrupted`;
+    - odcinek na końcu pochodzi z ostatniego zdarzenia z polem `segment` albo z `checkpoint_reached`, a pozycja na końcu – z ostatniego zdarzenia z pozycją (pozycja dodana względem D42, do mapy punktów rezygnacji).
+  - `player_segments` – po jednym wierszu na odcinek 1–7 dla każdego gracza, który wszedł do poziomu, także dla odcinków nieosiągniętych:
+    - dotarcie: `checkpoint_reached` z numerem N albo zdarzenie z `segment` = N;
+    - śmierci: `player_died` z `segment` = N;
+    - czas: odstępy czasu gry przypisane do odcinka, w którym gracz był na początku odstępu (dla zdarzeń bez numeru odcinka – ostatni znany odcinek w sesji);
+    - moneta N: zebranie (`coin_picked`), liczba utrat (`coin_lost` z N na liście), zabezpieczenie (`coin_secured` z N na liście);
+    - odcinek 0 (przed aktywacją pierwszego checkpointu) liczony jest jako odcinek 1;
+    - bez kolumny przejścia odcinka (zmiana względem D42): przejście odcinka N to dotarcie do N + 1, a odcinka 7 – ukończenie gry w `players`.
+  - `players` – każdy gracz, także ten, który nie wszedł do poziomu: liczba sesji i sesji z grą, liczba przejść (naciśnięć Start), najdalszy odcinek, ukończenie i moment pierwszego ukończenia, śmierci i czas gry do pierwszego ukończenia, liczba zebranych i zabezpieczonych monet, liczba powrotów po rezygnacji oraz liczniki gry z pierwszego `level_completed` (czas, śmierci, monety).
+  - Powrót po rezygnacji: sesja z grą zakończona bez ukończenia, przed pierwszym ukończeniem, po której gracz miał jeszcze sesję z grą. Liczone są wszystkie takie powroty.
+- **Uzasadnienie:**
+  - Sesję wyznacza identyfikator nadawany przez grę, więc nie trzeba dzielić zdarzeń na sesje według przerw w czasie.
+  - Odstępy między zdarzeniami dają czas z dokładnością zegara i pozwalają przypisać go do odcinków. Po awarii gry przepada najwyżej czas od ostatniego zdarzenia, bo `heartbeat` przychodzi co 15 s gry (D32).
+  - Gra nie wysyła zdarzenia zamknięcia (D32), więc o sposobie zakończenia mówi ostatnie zdarzenie. Przycisk zamknięcia okna w poziomie włącza pauzę, więc zwykła rezygnacja kończy się `level_exited`.
+  - Gra do pierwszego ukończenia opisuje pierwsze zetknięcie z trudnością. Powtórki, np. dla rekordów, dokładałyby efekt nauki do wczesnych odcinków, a pominięcie ponownego Startu przed ukończeniem ucinałoby postęp w lejku i przesuwało punkty rezygnacji.
+  - Wiersze także dla odcinków nieosiągniętych sprowadzają lejek do policzenia graczy z dotarciem.
+  - Liczniki gry w `players` pozwalają sprawdzić, czy potok nie gubi danych (D32).
+  - Liczba powrotów zamiast odpowiedzi tak/nie pokazuje także wielokrotne powroty przy tym samym koszcie.
+- **Wady przyjętego rozwiązania:**
+  - Czas po ostatnim zdarzeniu przerwanej sesji (do ok. 15 s) nie jest liczony. Utrata `game_paused` zawyża czas gry o długość pauzy, a utrata `game_resumed` zaniża go o najwyżej ok. 15 s; obie sytuacje widać jako luki w `seq`.
+  - Zmiana zegara gracza w trakcie sesji fałszuje odstępy (do kontroli wiarygodności).
+  - Powtórki po ukończeniu nie są analizowane; dane o nich zostają w `raw_events`.
+  - Porównanie liczników gry z wynikami ETL ma sens tylko dla graczy z jednym Startem do pierwszego ukończenia, bo licznik gry liczy od ostatniego Startu.
+  - Mapa śmierci z `deaths` obejmuje także powtórki; wykresy do pracy muszą stosować tę samą zasadę co podsumowania (moment pierwszego ukończenia w `players`).
+- **Rozważane alternatywy:**
+  - czas gry jako liczba zdarzeń `heartbeat` razy 15 s (odrzucone: błąd do 15 s w każdym fragmencie gry);
+  - czas gry z timera w `level_completed` (tylko dla graczy, którzy ukończyli; używany do kontroli);
+  - sposób zakończenia według całej sesji, np. ukończenie w dowolnym miejscu sesji (odrzucone: pytanie dotyczy końca sesji, a ukończenie jest w `players`);
+  - suma wszystkich przejść gracza (odrzucone: powtórki zawyżają liczby we wczesnych odcinkach);
+  - tylko pierwsze przejście (odrzucone: ponowny Start zamiast Continue ucina postęp w lejku);
+  - osobny wiersz na każde przejście (zaleta: pełny zapis; odrzucone: wybór przejść przenosi się do każdej analizy, większa złożoność);
+  - kolumna przejścia odcinka w `player_segments` (odrzucone: powtarza dotarcie do następnego odcinka);
+  - powrót po rezygnacji jako tak/nie (odrzucone: nie odróżnia wielokrotnych powrotów).
+- **Źródła:** PostgreSQL 18 – funkcje okna (jak w D42); zdarzenie końca gry i długość sesji – Unity Analytics, Hadiji i in. (jak w D32).
+- **Status:** przyjęte (27.12.2026; `sessions` zaimplementowane, `player_segments` i `players` w toku)
 
 ---
 
@@ -690,8 +737,9 @@ Jedyna wersja dziennika znajduje się w repozytorium systemu: `docs/decyzje.md`.
 - [x] Serwer: port bazy na `127.0.0.1` (dostęp przez tunel SSH) czy bez publikowania portu; kopie zapasowe bazy (D23) – port bazy także na serwerze tylko na `127.0.0.1` (D35); kopie zapasowe – codziennie na osobnym wolumenie (D40)
 - [x] Osobna rola bazy dla API bez uprawnień superużytkownika – przed `v1.0-badanie` (D23); potrzebne prawa: `INSERT` na `raw_events` i `SELECT` na kolumnie `event_id` (wymaga tego `ON CONFLICT`, D28) – rola `telemetry_api` (D36)
 - [x] Zabezpieczenia API na serwerze: limit liczby żądań (D4) i rozmiaru żądania; wyłączenie zapisu adresów IP w logach uvicorna i serwera pośredniczącego (D5) oraz konfiguracja logów aplikacji; opcjonalny token w buildzie (odsiewa przypadkowy ruch, ale nie jest zabezpieczeniem, D4), np. osobny dla każdego kanału rekrutacji; wyłączenie API po badaniu – uvicorn bez dziennika żądań (D35), limity i logi Traefika, bez tokenu (D39), wyłączenie API po badaniu (D37)
-- [ ] Kontrola wiarygodności zdarzeń w ETL (pozycje poza poziomem, czas spoza okresu badania, nieznana wersja gry, nienaturalna liczba zdarzeń) – oznaczanie podejrzanych sesji bez zmian w `raw_events` (D27); codzienny podgląd liczby zdarzeń w trakcie badania
-- [ ] Definicje w ETL (D42): koniec sesji, czas gry bez pauz (także w odcinkach), kolejne przejścia gry przez tego samego gracza, reguła rage quit z progami
+- [ ] Kontrola wiarygodności zdarzeń w ETL (pozycje poza poziomem, czas spoza okresu badania, nieznana wersja gry, nienaturalna liczba zdarzeń) – oznaczanie podejrzanych sesji bez zmian w `raw_events` (D27); codzienny podgląd liczby zdarzeń w trakcie badania; wersja gry jako ustawienie ETL (na serwerze `1.0.0`, w lokalnej bazie deweloperskiej tylko `0.1.0`, więc stały filtr opróżniłby tam wyniki)
+- [x] Definicje w ETL (D42): koniec sesji, czas gry bez pauz (także w odcinkach), kolejne przejścia gry przez tego samego gracza, reguła rage quit z progami – definicje w D43; reguła rage quit osobno (punkt niżej)
+- [ ] Reguła rage quit z progami (seria śmierci przed końcem sesji) jako kolumna w `sessions` (D43)
 - [ ] Model zagrożeń jako fragment pracy: kto i jak może wysyłać fałszywe dane, co jest chronione, czego świadomie nie chronimy (D4)
 - [x] Administrator danych w badaniu (ja czy AGH) i klauzula informacyjna dla testerów – z promotorem, ewentualnie z Inspektorem Ochrony Danych AGH (D5) – administratorem jest autor, podstawą zgoda (D38)
 - [x] Jak tester może poznać swój identyfikator (`player_id`), żeby zażądać usunięcia swoich danych (RODO, art. 17) – razem z klauzulą (D5, D27); identyfikator jest zapisany w pliku `user://telemetry.cfg` na komputerze testera (D30) – ścieżka do pliku w klauzuli (D38)
