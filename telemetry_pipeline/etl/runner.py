@@ -20,6 +20,7 @@ STEPS = (
     "deaths.sql",
     "sessions.sql",
     "player_segments.sql",
+    "players.sql",
 )
 
 # Result tables whose row counts are reported at the end of a run.
@@ -27,6 +28,7 @@ RESULT_TABLES = (
     "deaths",
     "sessions",
     "player_segments",
+    "players",
 )
 
 

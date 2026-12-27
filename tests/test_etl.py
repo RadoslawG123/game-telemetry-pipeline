@@ -397,3 +397,136 @@ def test_player_segments_count_play_until_the_first_completion(
         (y, 3): (True, 2),  # deaths from both games count
         (y, 5): (True, 1),  # Y's progress after the new Start counts
     }
+
+def players_by_id(engine: Engine) -> dict[str, dict[str, Any]]:
+    """Rows of analytics.players, keyed by player_id written as text."""
+    return {str(row["player_id"]): row for row in result_rows(engine, "players")}
+
+
+def test_player_summary_counts_play_until_the_first_completion(
+    db_engine: Engine, envelope: dict[str, Any]
+) -> None:
+    died = {"x": 100.0, "y": 50.0, "cause": "tile_spikes", "obstacle": "TileMap"}
+    s1 = {"session_id": "00000000-0000-4000-8000-000000000001"}
+    s2 = {"session_id": "00000000-0000-4000-8000-000000000002"}
+    s3 = {"session_id": "00000000-0000-4000-8000-000000000003"}
+    s4 = {"session_id": "00000000-0000-4000-8000-000000000004"}
+    store_events(
+        db_engine,
+        # Session 1: a new game; picks coin 1, dies, loses it and leaves (30 s of playing).
+        event(envelope, 1, "session_started", "12:00:00", **s1),
+        event(envelope, 2, "level_started", "12:00:10", **s1, mode="new_game", segment=0),
+        event(envelope, 3, "checkpoint_reached", "12:00:10", **s1, checkpoint=1),
+        event(envelope, 4, "coin_picked", "12:00:20", **s1, coin=1, segment=1),
+        event(envelope, 5, "player_died", "12:00:30", **s1, segment=1, **died),
+        event(envelope, 6, "coin_lost", "12:00:30", **s1, coins=[1]),
+        event(envelope, 7, "game_paused", "12:00:40", **s1, reason="esc"),
+        event(envelope, 8, "level_exited", "12:00:50", **s1, segment=1, x=100.0, y=50.0),
+        # Session 2: Continue; secures coin 1 and finishes the level (80 s of playing).
+        event(envelope, 1, "session_started", "13:00:00", **s2),
+        event(envelope, 2, "level_started", "13:00:05", **s2, mode="continue", segment=1),
+        event(envelope, 3, "coin_picked", "13:00:15", **s2, coin=1, segment=1),
+        event(envelope, 4, "checkpoint_reached", "13:00:25", **s2, checkpoint=2),
+        event(envelope, 5, "coin_secured", "13:00:25", **s2, coins=[1], checkpoint=2),
+        event(envelope, 6, "player_died", "13:00:35", **s2, segment=2, **died),
+        event(envelope, 7, "checkpoint_reached", "13:01:05", **s2, checkpoint=7),
+        event(envelope, 8, "level_completed", "13:01:25", **s2,
+              game_time=110, deaths=2, coins=1),
+        # Session 3: a replay after the completion; left out of the sums.
+        event(envelope, 1, "level_started", "14:00:00", **s3, mode="new_game", segment=0),
+        event(envelope, 2, "player_died", "14:00:10", **s3, segment=1, **died),
+        event(envelope, 3, "coin_picked", "14:00:20", **s3, coin=2, segment=1),
+        event(envelope, 4, "level_exited", "14:00:30", **s3, segment=1, x=100.0, y=50.0),
+        # Session 4: the game launched and closed in the menu.
+        event(envelope, 1, "session_started", "15:00:00", **s4),
+    )
+
+    run_etl(db_engine)
+
+    assert result_rows(db_engine, "players") == [
+        {
+            "player_id": UUID("6f1c2a9e-8d4b-4c1e-9b7a-2e5d3f4a1c00"),
+            "sessions": 4,            # all sessions
+            "play_sessions": 3,       # sessions 1-3; session 4 has no playing
+            "playthroughs": 2,        # Start in sessions 1 and 3 (session 2 is Continue)
+            "max_segment": 7,
+            "completed": True,
+            "first_completed_at": datetime(2026, 11, 24, 13, 1, 25, tzinfo=UTC),
+            "deaths": 2,              # sessions 1 and 2; the replay death is left out
+            "play_seconds": 110.0,    # 30 s + 80 s; the replay is left out
+            "coins_picked": 1,        # coin 1; coin 2 from the replay is left out
+            "coins_secured": 1,
+            "returns_after_quit": 1,  # left in session 1, came back in session 2
+            "game_time": 110,
+            "game_deaths": 2,
+            "game_coins": 1,
+        }
+    ]
+
+
+def test_returns_after_quit_count_every_return(
+    db_engine: Engine, envelope: dict[str, Any]
+) -> None:
+    def game(player: str, number: int, hour: str, end: str) -> list[dict[str, Any]]:
+        """One session with 15 s of playing, ending with Main Menu or the finish."""
+        # Session IDs differ per player: the player ID with its last digit replaced
+        # by the session number (e.g. ...a0 -> ...a1, ...a2).
+        ids = {"player_id": player, "session_id": f"{player[:-1]}{number}"}
+        ending = (
+            event(envelope, 3, "level_exited", f"{hour}:00:20", **ids, segment=1, x=1.0, y=1.0)
+            if end == "exited"
+            else event(envelope, 3, "level_completed", f"{hour}:00:20", **ids,
+                       game_time=15, deaths=0, coins=0)
+        )
+        return [
+            event(envelope, 1, "level_started", f"{hour}:00:00", **ids,
+                  mode="new_game", segment=1),
+            event(envelope, 2, "heartbeat", f"{hour}:00:15", **ids, segment=1, x=1.0, y=1.0),
+            ending,
+        ]
+
+    a, b, c, d = (f"00000000-0000-4000-8000-0000000000{n}0" for n in "abcd")
+    store_events(
+        db_engine,
+        *game(a, 1, "10", "exited"), *game(a, 2, "11", "exited"), *game(a, 3, "12", "completed"),
+        *game(b, 1, "10", "exited"), *game(b, 2, "11", "exited"),
+        *game(c, 1, "10", "exited"),
+        *game(d, 1, "10", "completed"), *game(d, 2, "11", "exited"), *game(d, 3, "12", "exited"),
+    )
+
+    run_etl(db_engine)
+
+    players = players_by_id(db_engine)
+    assert {player: row["returns_after_quit"] for player, row in players.items()} == {
+        a: 2,  # came back after sessions 1 and 2
+        b: 1,  # came back after session 1; nothing after session 2
+        c: 0,  # never came back
+        d: 0,  # finished first: later sessions are not returns after quitting
+    }
+
+
+def test_player_who_never_entered_the_level(
+    db_engine: Engine, envelope: dict[str, Any]
+) -> None:
+    store_events(db_engine, event(envelope, 1, "session_started", "12:00:00"))
+
+    run_etl(db_engine)
+
+    [player] = result_rows(db_engine, "players")
+    assert player == {
+        "player_id": UUID("6f1c2a9e-8d4b-4c1e-9b7a-2e5d3f4a1c00"),
+        "sessions": 1,
+        "play_sessions": 0,
+        "playthroughs": 0,
+        "max_segment": None,
+        "completed": False,
+        "first_completed_at": None,
+        "deaths": 0,
+        "play_seconds": 0.0,
+        "coins_picked": 0,
+        "coins_secured": 0,
+        "returns_after_quit": 0,
+        "game_time": None,
+        "game_deaths": None,
+        "game_coins": None,
+    }
