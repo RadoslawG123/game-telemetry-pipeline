@@ -248,3 +248,152 @@ def test_missing_events_are_counted(db_engine: Engine, envelope: dict[str, Any])
     [session] = result_rows(db_engine, "sessions")
     assert session["events"] == 4
     assert session["missing_events"] == 1
+
+def segment_rows(engine: Engine) -> dict[tuple[str, int], dict[str, Any]]:
+    """Rows of analytics.player_segments, keyed by (player_id written as text, segment)."""
+    return {
+        (str(row["player_id"]), row["segment"]): row
+        for row in result_rows(engine, "player_segments")
+    }
+
+
+def test_player_segments_count_deaths_and_time_per_segment(
+    db_engine: Engine, envelope: dict[str, Any]
+) -> None:
+    died = {"x": 100.0, "y": 50.0, "cause": "tile_spikes", "obstacle": "TileMap"}
+    position = {"x": 100.0, "y": 50.0}
+    store_events(
+        db_engine,
+        event(envelope, 1, "session_started", "12:00:00"),
+        # Segment 0 at the start of the level counts as segment 1.
+        event(envelope, 2, "level_started", "12:00:10", mode="new_game", segment=0),
+        event(envelope, 3, "checkpoint_reached", "12:00:10", checkpoint=1),
+        event(envelope, 4, "player_died", "12:00:30", segment=1, **died),
+        event(envelope, 5, "heartbeat", "12:00:40", segment=1, **position),
+        # From here on the player is in segment 2.
+        event(envelope, 6, "checkpoint_reached", "12:00:50", checkpoint=2),
+        event(envelope, 7, "player_died", "12:01:00", segment=2, **died),
+        event(envelope, 8, "game_paused", "12:01:05", reason="esc"),
+        # game_resumed has no segment: it gets segment 2 from the events before it.
+        event(envelope, 9, "game_resumed", "12:03:05"),
+        event(envelope, 10, "heartbeat", "12:03:15", segment=2, **position),
+        event(envelope, 11, "game_paused", "12:03:20", reason="esc"),
+        event(envelope, 12, "level_exited", "12:03:30", segment=2, **position),
+    )
+
+    run_etl(db_engine)
+
+    player = envelope["player_id"]
+    rows = segment_rows(db_engine)
+    # Segment 1: 0 s (level_started -> checkpoint 1) + 20 s + 10 s + 10 s.
+    # Segment 2: 10 s (checkpoint 2 -> death) + 5 s + 10 s (after Resume) + 5 s;
+    # the two pauses do not count.
+    assert {
+        segment: (row["reached"], row["deaths"], row["play_seconds"])
+        for (_, segment), row in rows.items()
+    } == {
+        1: (True, 1, 40.0),
+        2: (True, 1, 30.0),
+        3: (False, 0, 0.0),
+        4: (False, 0, 0.0),
+        5: (False, 0, 0.0),
+        6: (False, 0, 0.0),
+        7: (False, 0, 0.0),
+    }
+    assert {key[0] for key in rows} == {player}
+
+
+def test_player_segments_count_each_coin_in_its_own_segment(
+    db_engine: Engine, envelope: dict[str, Any]
+) -> None:
+    died = {"x": 100.0, "y": 50.0, "cause": "tile_spikes", "obstacle": "TileMap"}
+    store_events(
+        db_engine,
+        event(envelope, 1, "level_started", "12:00:00", mode="new_game", segment=1),
+        # Coin 1: picked and secured at checkpoint 2.
+        event(envelope, 2, "coin_picked", "12:00:10", coin=1, segment=1),
+        event(envelope, 3, "checkpoint_reached", "12:00:20", checkpoint=2),
+        event(envelope, 4, "coin_secured", "12:00:20", coins=[1], checkpoint=2),
+        # Coin 2 is skipped in segment 2; the player goes back for it from segment 3,
+        # dies carrying coins 3 and 2, and never picks coin 2 again.
+        event(envelope, 5, "checkpoint_reached", "12:00:40", checkpoint=3),
+        event(envelope, 6, "coin_picked", "12:00:50", coin=3, segment=3),
+        event(envelope, 7, "coin_picked", "12:01:00", coin=2, segment=3),
+        event(envelope, 8, "player_died", "12:01:10", segment=3, **died),
+        event(envelope, 9, "coin_lost", "12:01:10", coins=[3, 2]),
+        # Coin 3: picked again and secured at checkpoint 4.
+        event(envelope, 10, "coin_picked", "12:01:20", coin=3, segment=3),
+        event(envelope, 11, "checkpoint_reached", "12:01:40", checkpoint=4),
+        event(envelope, 12, "coin_secured", "12:01:40", coins=[3], checkpoint=4),
+    )
+
+    run_etl(db_engine)
+
+    rows = segment_rows(db_engine)
+    # Coin 2 belongs to segment 2 although it was picked while in segment 3.
+    assert {
+        segment: (row["coin_picked"], row["coin_losses"], row["coin_secured"])
+        for (_, segment), row in rows.items()
+    } == {
+        1: (True, 0, True),
+        2: (True, 1, False),
+        3: (True, 1, True),
+        4: (False, 0, False),
+        5: (False, 0, False),
+        6: (False, 0, False),
+        7: (False, 0, False),
+    }
+
+
+def test_player_segments_count_play_until_the_first_completion(
+    db_engine: Engine, envelope: dict[str, Any]
+) -> None:
+    # Player X finishes the level and later plays it again: the replay is left out.
+    # Player Y presses Start again instead of Continue and never finishes: all counts.
+    # Player Z only launches the game: no rows. Minimal events, only what is checked.
+    x, y, z = (
+        "00000000-0000-4000-8000-0000000000aa",
+        "00000000-0000-4000-8000-0000000000bb",
+        "00000000-0000-4000-8000-0000000000cc",
+    )
+    died = {"x": 100.0, "y": 50.0, "cause": "tile_spikes", "obstacle": "TileMap"}
+    x1 = {"player_id": x, "session_id": "00000000-0000-4000-8000-0000000000a1"}
+    x2 = {"player_id": x, "session_id": "00000000-0000-4000-8000-0000000000a2"}
+    y1 = {"player_id": y, "session_id": "00000000-0000-4000-8000-0000000000b1"}
+    y2 = {"player_id": y, "session_id": "00000000-0000-4000-8000-0000000000b2"}
+    z1 = {"player_id": z, "session_id": "00000000-0000-4000-8000-0000000000c1"}
+    store_events(
+        db_engine,
+        event(envelope, 1, "level_started", "10:00:00", **x1, mode="new_game", segment=0),
+        event(envelope, 2, "player_died", "10:00:30", **x1, segment=2, **died),
+        event(envelope, 3, "player_died", "10:05:00", **x1, segment=7, **died),
+        event(envelope, 4, "level_completed", "10:06:00", **x1, game_time=360, deaths=2, coins=0),
+        # X plays again an hour later.
+        event(envelope, 1, "level_started", "11:00:00", **x2, mode="new_game", segment=0),
+        event(envelope, 2, "player_died", "11:00:20", **x2, segment=2, **died),
+        event(envelope, 3, "player_died", "11:00:40", **x2, segment=2, **died),
+        # Y leaves in segment 3, then starts a new game and gets to segment 5.
+        event(envelope, 1, "level_started", "10:00:00", **y1, mode="new_game", segment=0),
+        event(envelope, 2, "player_died", "10:01:00", **y1, segment=3, **died),
+        event(envelope, 3, "level_exited", "10:02:00", **y1, segment=3, x=100.0, y=50.0),
+        event(envelope, 1, "level_started", "11:00:00", **y2, mode="new_game", segment=0),
+        event(envelope, 2, "player_died", "11:01:00", **y2, segment=3, **died),
+        event(envelope, 3, "player_died", "11:03:00", **y2, segment=5, **died),
+        # Z only launches the game.
+        event(envelope, 1, "session_started", "10:00:00", **z1),
+    )
+
+    run_etl(db_engine)
+
+    rows = segment_rows(db_engine)
+    assert {player for player, _ in rows} == {x, y}
+    assert {
+        key: (rows[key]["reached"], rows[key]["deaths"])
+        for key in [(x, 1), (x, 2), (x, 7), (y, 3), (y, 5)]
+    } == {
+        (x, 1): (True, 0),  # reached through segment 0 of level_started
+        (x, 2): (True, 1),  # the 2 deaths from the replay are left out
+        (x, 7): (True, 1),
+        (y, 3): (True, 2),  # deaths from both games count
+        (y, 5): (True, 1),  # Y's progress after the new Start counts
+    }
