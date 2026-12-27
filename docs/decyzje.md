@@ -52,7 +52,7 @@ Jedyna wersja dziennika znajduje się w repozytorium systemu: `docs/decyzje.md`.
 
 - **Decyzja:** MVP bez systemów strumieniowych (Kafka itp.). Dashboard odświeżany cyklicznie (sekundy–minuty).
 - **Uzasadnienie:** Zatwierdzony temat nie wymaga czasu rzeczywistego, a streaming znacząco komplikuje MVP. Do opisania jako kierunek rozwoju.
-- **Status:** przyjęte
+- **Status:** przyjęte (doprecyzowane przez D42: ETL uruchamiany ręcznie, wyniki aktualne na chwilę ostatniego przeliczenia)
 
 ## D7. Przechowywanie danych i tekstu pracy
 
@@ -615,6 +615,58 @@ Jedyna wersja dziennika znajduje się w repozytorium systemu: `docs/decyzje.md`.
 - **Źródła:** UptimeRobot – plan darmowy (https://uptimerobot.com/free-uptime-monitoring/), cennik (https://uptimerobot.com/pricing/).
 - **Status:** przyjęte (monitor działa od 23.12.2026)
 
+## D42. Przetwarzanie danych (ETL): tabele wynikowe, obliczenia w SQL, schemat `analytics`, uruchamianie na serwerze
+
+- **Decyzja:**
+  - ETL tworzy cztery tabele wynikowe. Dla każdej ustalono, co oznacza jeden wiersz:
+    - `deaths` – jedna śmierć: gracz, sesja, `seq`, czas, odcinek, `x`, `y`, przyczyna, przeszkoda;
+    - `sessions` – jedno uruchomienie gry: początek, koniec, czas gry bez pauz, liczba śmierci, odcinek na końcu, sposób zakończenia (ukończenie, wyjście do menu, zamknięcie gry), luki w `seq`;
+    - `player_segments` – jeden gracz w jednym odcinku (1–7): dotarcie, przejście, liczba śmierci, czas w odcinku, moneta (zebranie, liczba utrat, zabezpieczenie);
+    - `players` – jeden gracz: liczba sesji, najdalszy checkpoint, ukończenie, czas przejścia, suma śmierci, zabezpieczone monety, powrót po rezygnacji, liczniki z `level_completed`.
+  - Obliczenia to zapytania SQL w plikach (jeden plik na tabelę), uruchamiane przez skrypt w Pythonie (SQLAlchemy Core, D24) w jednej transakcji. Przekształcenia wykonuje baza po zapisaniu surowych danych, czyli w wariancie ELT.
+  - Każde uruchomienie przelicza wszystkie tabele od nowa z całego `raw_events`.
+  - Tabele są w osobnym schemacie `analytics`. Tworzy je ETL przy każdym uruchomieniu (usunięcie, utworzenie z jawnymi typami kolumn, wypełnienie) w tej samej transakcji; nie są objęte migracjami Alembic.
+  - Na danych z badania ETL działa na serwerze jako jednorazowe zadanie w Compose (`docker compose run --rm etl`, ten sam obraz co API) i jest uruchamiany ręcznie: podgląd w trakcie badania i przeliczenie końcowe po jego zakończeniu (D37).
+  - Wizualizacja (technologia do wyboru) również działa na serwerze, bez dostępu z internetu. Wykresy do pracy są pobierane jako pliki graficzne bez identyfikatorów graczy.
+  - Kod ETL i testy powstają lokalnie, na danych testowych.
+  - ETL łączy się z bazą jako osobna rola z minimalnymi uprawnieniami: odczyt `raw_events`, zarządzanie schematem `analytics` (szczegóły przy wdrożeniu).
+- **Uzasadnienie:**
+  - Każda analiza z rozdziału wyników (mapa śmierci, trudność odcinków, lejek, punkty rezygnacji, sesje, monety) to proste zapytanie do jednej tabeli. Reguły (sesje, czas bez pauz, czyszczenie) są w jednym miejscu i testowane raz, a z wyniku zbiorczego można przejść do szczegółów.
+  - Ustalenie, co oznacza wiersz tabeli, przed wyborem jej kolumn zapobiega mieszaniu poziomów szczegółowości (Kimball).
+  - Moneta N leży w odcinku N (D32), więc dane o monetach należą do `player_segments`.
+  - SQL nie wymaga nowych bibliotek i jest zgodny z D24. Funkcje okna PostgreSQL liczą czas między zdarzeniami sesji, luki w `seq` i serie śmierci. Testy korzystają z bazy testowej (D29).
+  - Wyniki są wyprowadzane z niezmiennych danych surowych (D27). Poprawka błędu wymaga tylko ponownego uruchomienia, a dane usunięte na żądanie uczestnika (D38) znikają z wyników przy następnym przeliczeniu. Przy kilkudziesięciu tysiącach zdarzeń przeliczenie trwa sekundy.
+  - Osobny schemat oddziela warstwę surową od wyników; rola API nie ma do niego dostępu.
+  - Kolumny wyników często zmieniają się w trakcie pracy nad ETL, a wyniki w całości wynikają z `raw_events`, więc migracje nie są potrzebne. Zmiany struktury tabel w PostgreSQL są częścią transakcji, więc wyniki nigdy nie są przeliczone tylko częściowo.
+  - Dane uczestników pozostają tam, gdzie wskazuje klauzula (D38): na serwerze i w kopiach (D40). Wszystkie części systemu poza grą działają na serwerze.
+  - Wyniki nie są potrzebne na bieżąco, a zbieranie danych trwa krótko, więc wystarcza uruchamianie ręczne.
+- **Wady przyjętego rozwiązania:**
+  - Cztery tabele do napisania i przetestowania. Część wartości się powtarza (liczba śmierci w trzech tabelach), choć liczy je jedno uruchomienie z tych samych danych.
+  - Najbardziej złożona logika (czas gry przypisany do odcinków) jest w SQL trudniejsza do czytania. Możliwe uproszczenie: liczba zdarzeń `heartbeat` w odcinku razy 15 s.
+  - Schemat wyników nie ma historii w migracjach, tylko w historii plików `.sql`.
+  - Zmiany na serwerze w trakcie badania: przebudowa obrazu oznacza krótką przerwę API, którą klient przeczekuje (D34). Praca na serwerze jest wolniejsza niż lokalnie.
+  - Wyniki są aktualne na chwilę ostatniego uruchomienia.
+- **Uwaga:**
+  - W pracy element nazywany jest ETL, jak ogólna nazwa potoku; ściśle jest to wariant ELT.
+  - Definicje (koniec sesji, czas gry bez pauz, kolejne przejścia gry, reguła rage quit, kontrola wiarygodności) – osobna decyzja.
+- **Rozważane alternatywy:**
+  - jedna tabela na każdy wykres (odrzucone: każda zmiana wykresu to zmiana ETL, brak szczegółów);
+  - tylko oczyszczone zdarzenia, a sesje i podsumowania liczone w każdej analizie (odrzucone: ta sama logika w wielu miejscach, trudniejsze testy);
+  - bez tabel wynikowych, obliczenia przy każdym wykresie (odrzucone: brak jednego miejsca na reguły);
+  - Python z biblioteką pandas (zalety: wygodny przy złożonej logice, testy bez bazy; odrzucone: nowa, duża zależność, rozbieżności typów między pandas a PostgreSQL, tabele tworzone poza kontrolą schematu);
+  - Python bez pandas (odrzucone: znacznie więcej kodu);
+  - dbt (odrzucone: nowe narzędzie i konfiguracja przy czterech tabelach);
+  - widoki zmaterializowane (odrzucone: każda poprawka logiki wymaga migracji);
+  - przeliczanie tylko nowych zdarzeń (odrzucone: trwające sesje i zdarzenia spóźnione po ponowieniach komplikują logikę bez korzyści przy tej skali);
+  - wyniki w schemacie `public` z przedrostkiem w nazwie (odrzucone: wymieszane warstwy, uprawnienia dla każdej tabeli osobno);
+  - osobna baza danych na wyniki (odrzucone: brak zapytań łączących dwie bazy i wspólnej transakcji);
+  - tabele wynikowe tworzone migracjami Alembic (odrzucone: migracja przy każdej zmianie kolumny wyników);
+  - ETL na komputerze autora, na kopii bazy (zalety: szybsza praca, serwer bez zmian w trakcie badania; odrzucone: dane uczestników w niezaszyfrowanej bazie poza serwerem);
+  - ETL na serwerze, a wizualizacja lokalnie na pobranych wynikach (odrzucone: wyniki zawierają identyfikatory graczy);
+  - automatyczne uruchamianie (cron) (odrzucone: przydatne tylko przez krótki czas, dodatkowy element do pilnowania).
+- **Źródła:** Kimball Group – ziarno tabeli (https://www.kimballgroup.com/data-warehouse-business-intelligence-resources/kimball-techniques/dimensional-modeling-techniques/grain/); PostgreSQL 18 – funkcje okna (https://www.postgresql.org/docs/18/tutorial-window.html); PostgreSQL 18 – schematy (https://www.postgresql.org/docs/18/ddl-schemas.html); PostgreSQL wiki – transakcyjny DDL (https://wiki.postgresql.org/wiki/Transactional_DDL_in_PostgreSQL:_A_Competitive_Analysis); AWS – ETL a ELT (https://aws.amazon.com/compare/the-difference-between-etl-and-elt/); Docker – `docker compose run` (https://docs.docker.com/reference/cli/docker/compose/run/); Kleppmann M., Riccomini C.: Designing Data-Intensive Applications, wyd. 2 (jak w D27).
+- **Status:** przyjęte (27.12.2026; implementacja w toku)
+
 ---
 
 ## Do ustalenia
@@ -639,6 +691,7 @@ Jedyna wersja dziennika znajduje się w repozytorium systemu: `docs/decyzje.md`.
 - [x] Osobna rola bazy dla API bez uprawnień superużytkownika – przed `v1.0-badanie` (D23); potrzebne prawa: `INSERT` na `raw_events` i `SELECT` na kolumnie `event_id` (wymaga tego `ON CONFLICT`, D28) – rola `telemetry_api` (D36)
 - [x] Zabezpieczenia API na serwerze: limit liczby żądań (D4) i rozmiaru żądania; wyłączenie zapisu adresów IP w logach uvicorna i serwera pośredniczącego (D5) oraz konfiguracja logów aplikacji; opcjonalny token w buildzie (odsiewa przypadkowy ruch, ale nie jest zabezpieczeniem, D4), np. osobny dla każdego kanału rekrutacji; wyłączenie API po badaniu – uvicorn bez dziennika żądań (D35), limity i logi Traefika, bez tokenu (D39), wyłączenie API po badaniu (D37)
 - [ ] Kontrola wiarygodności zdarzeń w ETL (pozycje poza poziomem, czas spoza okresu badania, nieznana wersja gry, nienaturalna liczba zdarzeń) – oznaczanie podejrzanych sesji bez zmian w `raw_events` (D27); codzienny podgląd liczby zdarzeń w trakcie badania
+- [ ] Definicje w ETL (D42): koniec sesji, czas gry bez pauz (także w odcinkach), kolejne przejścia gry przez tego samego gracza, reguła rage quit z progami
 - [ ] Model zagrożeń jako fragment pracy: kto i jak może wysyłać fałszywe dane, co jest chronione, czego świadomie nie chronimy (D4)
 - [x] Administrator danych w badaniu (ja czy AGH) i klauzula informacyjna dla testerów – z promotorem, ewentualnie z Inspektorem Ochrony Danych AGH (D5) – administratorem jest autor, podstawą zgoda (D38)
 - [x] Jak tester może poznać swój identyfikator (`player_id`), żeby zażądać usunięcia swoich danych (RODO, art. 17) – razem z klauzulą (D5, D27); identyfikator jest zapisany w pliku `user://telemetry.cfg` na komputerze testera (D30) – ścieżka do pliku w klauzuli (D38)
