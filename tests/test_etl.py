@@ -7,7 +7,7 @@ Synthetic data only (D7).
 
 from datetime import UTC, datetime
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 from pydantic import TypeAdapter
@@ -52,7 +52,7 @@ def test_deaths_get_payload_fields_as_columns(
 
     counts = run_etl(db_engine)
 
-    assert counts == {"deaths": 1}
+    assert counts["deaths"] == 1
     assert result_rows(db_engine, "deaths") == [
         {
             "event_id": UUID("1b4e28ba-2fa1-4d3b-a3f5-ef19b5a7633b"),
@@ -89,23 +89,23 @@ def test_events_in_the_old_format_are_skipped(db_engine: Engine) -> None:
             )
         )
 
-    assert run_etl(db_engine) == {"deaths": 0}
+    assert run_etl(db_engine)["deaths"] == 0
 
 
 def test_each_run_rebuilds_the_results(
     db_engine: Engine, player_died_payload: dict[str, Any]
 ) -> None:
     store_events(db_engine, player_died_payload)
-    assert run_etl(db_engine) == {"deaths": 1}
+    assert run_etl(db_engine)["deaths"] == 1
 
     # A second run on the same data gives the same result, not a second copy.
-    assert run_etl(db_engine) == {"deaths": 1}
+    assert run_etl(db_engine)["deaths"] == 1
 
     # Events deleted from raw_events (e.g. on a player's request, D38)
     # disappear from the results at the next run.
     with db_engine.begin() as connection:
         connection.execute(text("DELETE FROM raw_events"))
-    assert run_etl(db_engine) == {"deaths": 0}
+    assert run_etl(db_engine)["deaths"] == 0
 
 
 def test_failed_run_keeps_the_previous_results(
@@ -124,3 +124,127 @@ def test_failed_run_keeps_the_previous_results(
 
     # The whole run was rolled back: the results of the previous run are intact.
     assert len(result_rows(db_engine, "deaths")) == 1
+
+
+def event(
+    envelope: dict[str, Any], seq: int, event_type: str, at: str, **fields: Any
+) -> dict[str, Any]:
+    """One event built from the envelope fixture: its number, type, time (hh:mm:ss) and own fields.
+
+    Every event gets a new random event_id. Fields given by name (e.g. session_id)
+    replace the ones from the envelope.
+    """
+    return envelope | {
+        "event_id": str(uuid4()),
+        "seq": seq,
+        "event_type": event_type,
+        "occurred_at": f"2026-11-24T{at}Z",
+    } | fields
+
+
+def sessions_by_id(engine: Engine) -> dict[str, dict[str, Any]]:
+    """Rows of analytics.sessions, keyed by session_id written as text."""
+    return {str(row["session_id"]): row for row in result_rows(engine, "sessions")}
+
+
+def test_session_summary_counts_only_playing_time(
+    db_engine: Engine, envelope: dict[str, Any]
+) -> None:
+    # 20 s in the menu, two pieces of playing (25 s and 13 s) with a 2-minute pause
+    # between them, then a pause and Main Menu.
+    store_events(
+        db_engine,
+        event(envelope, 1, "session_started", "12:00:00"),
+        event(envelope, 2, "level_started", "12:00:20", mode="new_game", segment=1),
+        event(envelope, 3, "heartbeat", "12:00:35", segment=1, x=100.0, y=50.0),
+        event(envelope, 4, "player_died", "12:00:41", segment=1, x=120.0, y=60.0,
+              cause="tile_spikes", obstacle="TileMap"),
+        event(envelope, 5, "game_paused", "12:00:45", reason="esc"),
+        event(envelope, 6, "game_resumed", "12:02:45"),
+        event(envelope, 7, "heartbeat", "12:02:50", segment=1, x=130.0, y=40.0),
+        event(envelope, 8, "game_paused", "12:02:58", reason="window_close"),
+        event(envelope, 9, "level_exited", "12:03:10", segment=1, x=135.0, y=40.0),
+    )
+
+    run_etl(db_engine)
+
+    assert result_rows(db_engine, "sessions") == [
+        {
+            "session_id": UUID("c0a8012e-7f3b-4e2a-8c1d-9a0b1c2d3e4f"),
+            "player_id": UUID("6f1c2a9e-8d4b-4c1e-9b7a-2e5d3f4a1c00"),
+            "started_at": datetime(2026, 11, 24, 12, 0, 0, tzinfo=UTC),
+            "ended_at": datetime(2026, 11, 24, 12, 3, 10, tzinfo=UTC),
+            "duration_seconds": 190.0,
+            "play_seconds": 38.0,  # 15 + 6 + 4 (to the first pause) + 5 + 8 (to the second)
+            "events": 9,
+            "missing_events": 0,
+            "deaths": 1,
+            "end_type": "exited",
+            "end_segment": 1,
+            "end_x": 135.0,
+            "end_y": 40.0,
+        }
+    ]
+
+
+def test_end_type_and_segment_come_from_the_last_events(
+    db_engine: Engine, envelope: dict[str, Any]
+) -> None:
+    completed = "00000000-0000-4000-8000-000000000001"
+    paused = "00000000-0000-4000-8000-000000000002"
+    interrupted = "00000000-0000-4000-8000-000000000003"
+    no_level = "00000000-0000-4000-8000-000000000004"
+    store_events(
+        db_engine,
+        # Finished the level. coin_secured has checkpoint 8 (the end of the level),
+        # which must not be taken as a segment.
+        event(envelope, 1, "session_started", "12:00:00", session_id=completed),
+        event(envelope, 2, "level_started", "12:00:05", session_id=completed,
+              mode="continue", segment=7),
+        event(envelope, 3, "coin_secured", "12:01:00", session_id=completed,
+              coins=[7], checkpoint=8),
+        event(envelope, 4, "level_completed", "12:01:00", session_id=completed,
+              game_time=600, deaths=10, coins=3),
+        # Paused, and nothing came after the pause.
+        event(envelope, 1, "session_started", "13:00:00", session_id=paused),
+        event(envelope, 2, "level_started", "13:00:05", session_id=paused,
+              mode="continue", segment=2),
+        event(envelope, 3, "game_paused", "13:00:30", session_id=paused, reason="esc"),
+        # Stopped while playing, right after reaching checkpoint 4.
+        event(envelope, 1, "session_started", "14:00:00", session_id=interrupted),
+        event(envelope, 2, "level_started", "14:00:05", session_id=interrupted,
+              mode="continue", segment=3),
+        event(envelope, 3, "checkpoint_reached", "14:00:40", session_id=interrupted,
+              checkpoint=4),
+        # Launched the game and closed it in the menu.
+        event(envelope, 1, "session_started", "15:00:00", session_id=no_level),
+    )
+
+    run_etl(db_engine)
+
+    sessions = sessions_by_id(db_engine)
+    assert {
+        session_id: (row["end_type"], row["end_segment"]) for session_id, row in sessions.items()
+    } == {
+        completed: ("completed", 7),
+        paused: ("paused", 2),
+        interrupted: ("interrupted", 4),
+        no_level: ("no_level", None),
+    }
+
+
+def test_missing_events_are_counted(db_engine: Engine, envelope: dict[str, Any]) -> None:
+    # Event number 3 never reached the database.
+    store_events(
+        db_engine,
+        event(envelope, 1, "session_started", "12:00:00"),
+        event(envelope, 2, "level_started", "12:00:05", mode="new_game", segment=1),
+        event(envelope, 4, "heartbeat", "12:00:35", segment=1, x=100.0, y=50.0),
+        event(envelope, 5, "heartbeat", "12:00:50", segment=1, x=110.0, y=50.0),
+    )
+
+    run_etl(db_engine)
+
+    [session] = result_rows(db_engine, "sessions")
+    assert session["events"] == 4
+    assert session["missing_events"] == 1

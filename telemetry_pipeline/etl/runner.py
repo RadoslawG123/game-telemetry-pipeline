@@ -18,11 +18,13 @@ SQL_DIR = Path(__file__).parent / "sql"
 STEPS = (
     "schema.sql",
     "deaths.sql",
+    "sessions.sql",
 )
 
 # Result tables whose row counts are reported at the end of a run.
 RESULT_TABLES = (
     "deaths",
+    "sessions",
 )
 
 
