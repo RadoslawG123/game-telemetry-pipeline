@@ -587,7 +587,7 @@ Jedyna wersja dziennika znajduje się w repozytorium systemu: `docs/decyzje.md`.
   - migawki całej maszyny (odrzucone: obejmują także system i hasła, a odtworzenie samej bazy w innym miejscu jest trudniejsze);
   - ciągłe archiwizowanie zmian (WAL) (zaleta: niemal bez utraty danych; odrzucone: znacznie więcej konfiguracji niż wymaga krótkie badanie).
 - **Źródła:** PostgreSQL 18 – pg_dump (https://www.postgresql.org/docs/18/app-pgdump.html), pg_restore (https://www.postgresql.org/docs/18/app-pgrestore.html); CloudFerro – dołączanie wolumenu (https://docs.cloudferro.com/en/latest/datavolume/How-to-attach-a-volume-to-VM-less-than-2TB-on-Linux-on-CloudFerro-Cloud.html); Rozporządzenie (UE) 2016/679 (RODO), art. 32 ust. 1 lit. c.
-- **Status:** przyjęte (kopia i odtworzenie do osobnej bazy sprawdzone na serwerze 21.12.2026; pierwsza kopia przez cron wykonana 22.12.2026, a po restarcie maszyny dysk z kopiami i cron działają)
+- **Status:** przyjęte (kopia i odtworzenie do osobnej bazy sprawdzone na serwerze 21.12.2026; pierwsza kopia przez cron wykonana 22.12.2026, a po restarcie maszyny dysk z kopiami i cron działają; 28.12.2026 kopia pobrana na komputer autora i zaszyfrowana, archiwum sprawdzone)
 
 ## D41. Powiadomienia o niedostępności API: zewnętrzny monitor
 
